@@ -919,6 +919,7 @@ export function filterTimelineByAllowedSources(
             return rules.chat !== false;
         }
         if (source === "story") return rules.story !== false;
+        if (source === "memo") return rules.memo !== false;
         if (source === "vn") return rules.vn !== false;
         if (source === "map") return rules.adventure !== false;
         return (rules as Record<string, boolean | undefined>)[source] !== false;
