@@ -43,6 +43,7 @@ export type MemoryConfig = {
         vn?: boolean;
         adventure?: boolean;
         custom_app?: boolean;
+        memo?: boolean;
     };
 };
 
