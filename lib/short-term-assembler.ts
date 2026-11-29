@@ -30,6 +30,7 @@ import { loadChatOfflineProjectionEntries } from "./chat-offline-storage";
 import { loadCheckPhoneProjectionEntries } from "./checkphone-storage";
 import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
 import { loadCustomAppTimelineEntries } from "./custom-app-storage";
+import { loadMemoTimelineProjectionEntries } from "./memo-archive-storage";
 import {
     canCharacterSeeMomentPost,
     getVisibleMomentCommentsForCharacter,
@@ -51,7 +52,7 @@ function formatPhotoDirectiveForPrompt(msg: ChatMessage): string {
 
 export type NativeTimelineEntry = {
     id: string;
-    sourceApp: "chat" | "moments" | "story" | "vn" | "map" | "game" | "diary" | "xiaohongshu" | "interview_magazine" | "cocreate" | "checkphone" | "custom_app";
+    sourceApp: "chat" | "moments" | "story" | "vn" | "map" | "game" | "diary" | "xiaohongshu" | "interview_magazine" | "cocreate" | "checkphone" | "custom_app" | "memo";
     sourceDetail?: "direct" | "group" | "system" | "story" | "chat_offline" | "game" | "diary_entry" | "notewall" | "xiaohongshu" | "black_market_theater" | "interview_issue" | "interview_shared_issue" | "cocreate_project" | "checkphone" | "custom_app_event"; // chat sub-type: 1:1 vs group chat vs system note
     authorType?: "user" | "character" | "npc"; // who authored this entry
     postAuthorType?: "user" | "character"; // for moments: who owns the parent post
@@ -64,6 +65,7 @@ export type NativeTimelineEntry = {
     customAppId?: string;
     customAppName?: string;
     customAppLabel?: string;
+    memoNoteId?: string;
 };
 
 export type NativeMomentComment = {
@@ -786,6 +788,18 @@ export function loadNativeTimeline(
                 timeAware,
                 timestampOptions,
             }),
+        });
+    }
+
+    // Memo timeline contains metadata only; full note bodies stay inside the local archive.
+    for (const memoEntry of loadMemoTimelineProjectionEntries(characterId)) {
+        if (options?.afterTimestamp && memoEntry.timestamp <= options.afterTimestamp) continue;
+        entries.push({
+            id: memoEntry.id,
+            sourceApp: "memo",
+            memoNoteId: memoEntry.memoNoteId,
+            timestamp: memoEntry.timestamp,
+            content: memoEntry.content,
         });
     }
 
