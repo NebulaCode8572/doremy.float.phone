@@ -85,6 +85,7 @@ import { pushApiLog } from "./api-log-store";
 export { getApiLogs, clearApiLogs, type DebugInfo } from "./api-log-store";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
 import { getInternalCapability, getInternalCapabilitySubToolDefinitions, TIMED_WAKE_CAPABILITY_ID } from "./internal-capability-storage";
+import { buildMemoPromptDigest } from "./memo-archive-storage";
 import { isMediaStoreRef, loadMediaBlob } from "./media-cache-storage";
 import {
     DEFAULT_CHAT_BILINGUAL_PROMPT,
@@ -1969,11 +1970,41 @@ export async function buildChatPromptMessages(
     const promptTimestampOptions = getPromptTimestampOptionsForTimeContext(promptTimeContext);
     const memConfig = loadMemoryConfig();
     const isOfflineMode = options?.appTags?.includes("offline") === true;
-    const effectiveAppTags = mergeAppTags(options?.appTags, promptProfile?.appTags, resolvedAppId);
+    const memoCapability = getInternalCapability("memo_archive");
+    const memoPromptEnabled = resolvedAppId === "chat" && !session.isGroup && !isOfflineMode
+        && memConfig.shortTermAllowedSources?.memo !== false
+        && memoCapability?.enabled === true && memoCapability.mode !== "off";
+    const baseAppTags = mergeAppTags(options?.appTags, promptProfile?.appTags, resolvedAppId) ?? [];
+    const effectiveAppTags = memoPromptEnabled
+        ? [...new Set([...baseAppTags, "memo"])]
+        : baseAppTags.filter(tag => tag !== "memo");
+    if (memoPromptEnabled && preset) {
+        const memoPrompt = {
+            identifier: "memo_behavior",
+            name: "▸ 私人备忘录记录规则",
+            role: "system" as const,
+            content: [
+                "你拥有只属于当前角色的私人备忘录。它用于保存你认为未来值得回看的具体信息，而不是逐轮记录聊天。",
+                "当对话出现明确承诺、共同计划与待办、重要日期、关系进展、稳定习惯偏好、用户明确要求记住的事项，或你自己希望以后继续的话题时，你可以主动判断是否值得记录，不必等待用户提醒。",
+                "写入前先搜索现有备忘录；已有主题优先补充或更新，避免重复建档。用户分享给你的备忘录只读；你只能修改自己的记录。不要记录琐碎闲聊、短暂情绪、猜测或敏感推断。",
+                "记录操作不必逐次向用户播报；只有在确实相关时自然提及。工具不可用或写入失败时，不要声称已经记录。",
+            ].join("\\n"),
+            injection_position: 0,
+            injection_depth: 0,
+            enabled: true,
+            tags: ["chat", "memo"],
+        };
+        preset = {
+            ...preset,
+            prompts: [...(preset.prompts ?? []).filter(item => item.identifier !== "memo_behavior"), memoPrompt],
+            prompt_order: [...(preset.prompt_order ?? []).filter(item => item.identifier !== "memo_behavior"), { identifier: "memo_behavior", enabled: true }],
+        };
+    }
     const toolsAllowed = options?.toolsAllowed !== false && !isOfflineMode;
     const enabledTools = toolsAllowed ? getEnabledTools(resolvedAppId) : [];
+    const hasLifeTools = enabledTools.some(tool => tool.source === "life");
     const toolsEnabled = enabledTools.length > 0
-        && (options?.forceEnableTools === true || presetIncludesToolsMacro(preset, resolvedAppId, effectiveAppTags));
+        && (options?.forceEnableTools === true || hasLifeTools || memoPromptEnabled || presetIncludesToolsMacro(preset, resolvedAppId, effectiveAppTags));
     const usesNativeActions = Boolean(toolsEnabled && nativeToolProtocolForConfig(config));
     const { recentBlocks, truncatedHistory, wbActivationContext, unifiedRecentItems } = prepareShortTermContext(character.id, resolvedAppId, {
         history: historyForPrompt,
@@ -2000,7 +2031,21 @@ export async function buildChatPromptMessages(
         buildMusicCloudMacro(),
     ]);
 
-    const longTermMemories = memResults ? formatLongTermMemories(memResults) : "";
+    const memoDigest = !session.isGroup && resolvedAppId === "chat" && memConfig.shortTermAllowedSources?.memo !== false && memoCapability?.enabled && memoCapability.mode !== "off"
+        && toolsEnabled ? await buildMemoPromptDigest(character.id).catch(() => "")
+        : "";
+
+    const longTermMemories = [
+        memResults ? formatLongTermMemories(memResults) : "",
+        memoDigest,
+        // 生活共同事实已经由短期时间线的 life 条目注入；旧 buildLifeMemoryContext
+        // 再把同一批事实拼进长期块，会让同一件事在提示词里出现两遍。
+        // 这里只保留“当前生活状态”，历史事实交给统一短期时间线。
+        ...(options?.isolatedPromptContext === true ? [] : [
+            buildLifePresenceContext(character.id),
+            buildCharacterEconomyContext(character.id),
+        ]),
+    ].filter(Boolean).join("\n\n");
     const coreMemories = coreResults ? formatCoreMemories(coreResults) : "";
     const scheduleSummary = buildCalendarScheduleMarker("character", character.id, getWeekStartIso(now));
     const currentSchedule = getCurrentCalendarScheduleForPrompt("character", character.id, now);
@@ -2070,6 +2115,17 @@ export async function buildChatPromptMessages(
         offlineSummaryTag: preset?.story_summary_tag?.trim() || "summary",
         nativeToolHistory: usesNativeActions,
     });
+    if (memoDigest) {
+        llmMessages.push({
+            role: "system",
+            content: [
+                "【私人备忘录维护】本轮包含到期手记。你不是只把它们读一遍：要结合近期对话和已有内容逐条核对，必要时使用「阅读备忘录」「修改备忘录」「新建备忘录」「整理待办」「删除备忘录」等工具实际维护。",
+                "优先修正旧内容、补充新进展、合并重复信息、清理明确过期的待办；不确定的信息保留并标注待确认，不要凭猜测覆盖事实。删除只移入回收站，用户分享的笔记只读。",
+                "最后必须调用「完成备忘录维护」登记本轮实际检查的 noteId、结论和真实变更。只有该工具成功返回，系统才会把对应笔记标记为已维护；普通聊天生成成功不代表维护完成。",
+            ].join("\n"),
+        });
+    }
+
     const avatarChangeIntent = !session.isGroup
         ? findUserAvatarChangeIntent(historyForPrompt, session.id, character.id)
         : null;
