@@ -1605,10 +1605,16 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
           const parsed = JSON.parse(rawV1) as Record<string, unknown>;
           const w1 = hydratedWidgets.filter(w => w.page === 1);
           const w2 = hydratedWidgets.filter(w => w.page === 2);
-          setLayout({
-            page1: migratePageV1(parsed.page1, PAGE_1_DEFAULT, w1).filter(ic => !dockIds.has(ic.id)),
-            page2: migratePageV1(parsed.page2, PAGE_2_DEFAULT, w2).filter(ic => !dockIds.has(ic.id)),
-          } as DesktopLayout);
+          const w3 = hydratedWidgets.filter(w => w.page === 3);
+          // Migrate all three default desktop pages, then run the normalizer so
+          // newly added built-in apps (for example Memo) are never lost on V1 upgrades.
+          const migrated = normalizeLayout({
+            page1: migratePageV1(parsed.page1, PAGE_1_DEFAULT, w1),
+            page2: migratePageV1(parsed.page2, PAGE_2_DEFAULT, w2),
+            page3: migratePageV1(parsed.page3, PAGE_3_DEFAULT, w3),
+          }, hydratedWidgets, dockIds, hydratedFolders);
+          setLayout(migrated);
+          kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(migrated));
           kvRemove(ICON_LAYOUT_STORAGE_KEY_V1);
           setDesktopReady(true);
           return;
