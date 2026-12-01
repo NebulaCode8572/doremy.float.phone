@@ -26,18 +26,19 @@ import {
 } from "@/lib/music-service";
 import { clearMusicCloudSyncData } from "@/lib/chat-engine";
 import MusicCommentsPage from "./music-comments";
+import MusicTogetherHome from "./music-together-home";
 import {
     loadMusicBg, saveMusicBg, clearMusicBg, fileToCompressedDataUrl, appBgStyle,
     MUSIC_BG_EVENT, type MusicBgConfig, type MusicPlayerBgMode,
 } from "@/lib/music-bg";
 
 type Props = { onClose: () => void };
-type TabId = "recommend" | "mine" | "search" | "local";
+type TabId = "together" | "recommend" | "mine" | "search" | "local";
 
 export default function MusicApp({ onClose }: Props) {
     const [tracks, setTracks] = useState<MusicTrack[]>([]);
     const [loading, setLoading] = useState(true);
-    const [tab, setTab] = useState<TabId>("local");
+    const [tab, setTab] = useState<TabId>("together");
     const [hasNetease, setHasNetease] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
     const [showCssEditor, setShowCssEditor] = useState(false);
@@ -75,7 +76,6 @@ export default function MusicApp({ onClose }: Props) {
         loadAllTracks().then(t => { setTracks(t); setLoading(false); });
         const neteaseOk = isNeteaseConfigured();
         setHasNetease(neteaseOk);
-        if (neteaseOk) setTab("recommend");
         setCustomCss(kvGet("music-custom-css") || "");
         // Load cached playlists immediately, then refresh from API
         if (neteaseOk) {
@@ -307,7 +307,7 @@ export default function MusicApp({ onClose }: Props) {
                     </button>
                 </div>
                 <div className="music-header-title">
-                    {dailyView ? "每日推荐" : activePlaylist && tab === "recommend" ? "歌单详情" : tab === "recommend" ? "" : tab === "search" ? "搜索" : tab === "mine" ? "我的" : "本地音乐"}
+                    {dailyView ? "每日推荐" : activePlaylist && tab === "recommend" ? "歌单详情" : tab === "together" ? "一起听" : tab === "recommend" ? "推荐" : tab === "search" ? "搜索" : tab === "mine" ? "我的" : "本地音乐"}
                 </div>
                 <div className="music-header-right">
                     <button className="music-header-action" onClick={() => setShowSettings(true)} title="设置">
@@ -317,6 +317,17 @@ export default function MusicApp({ onClose }: Props) {
                     </button>
                 </div>
             </div>
+
+            {/* Together listening home */}
+            {tab === "together" && (
+                <MusicTogetherHome
+                    currentTrack={player.currentTrack}
+                    isPlaying={player.isPlaying}
+                    onTogglePlay={player.togglePlay}
+                    onOpenPlayer={player.openFullPlayer}
+                    onExplore={() => setTab(hasNetease ? "recommend" : "local")}
+                />
+            )}
 
             {/* Tab content */}
             {tab === "recommend" && hasNetease && (dailyView ? (
@@ -459,6 +470,10 @@ export default function MusicApp({ onClose }: Props) {
 
             {/* Bottom tab bar */}
             <div className="music-tabbar">
+                <button className="music-tabbar-item" {...(tab === "together" ? { "data-active": "" } : {})} onClick={() => { setTab("together"); setActivePlaylist(null); setDailyView(null); }}>
+                    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4 13v-2a8 8 0 0 1 16 0v2" /><rect x="3" y="12" width="4" height="7" rx="2" /><rect x="17" y="12" width="4" height="7" rx="2" /></svg>
+                    <span>一起听</span>
+                </button>
                 {hasNetease && (
                     <button className="music-tabbar-item" {...(tab === "recommend" ? { "data-active": "" } : {})} onClick={() => { setTab("recommend"); setActivePlaylist(null); setDailyView(null); }}>
                         <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"><path d="M3 10.5 12 3l9 7.5V21h-6v-6h-6v6H3z" /></svg>
