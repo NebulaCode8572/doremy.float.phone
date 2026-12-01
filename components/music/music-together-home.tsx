@@ -5,16 +5,12 @@ import styles from "./music-together-home.module.css";
 
 type Props = {
     currentTrack: MusicTrack | null;
-    isPlaying: boolean;
-    onTogglePlay: () => void;
     onOpenPlayer: () => void;
     onExplore: () => void;
 };
 
 export default function MusicTogetherHome({
     currentTrack,
-    isPlaying,
-    onTogglePlay,
     onOpenPlayer,
     onExplore,
 }: Props) {
@@ -64,28 +60,7 @@ export default function MusicTogetherHome({
                 </div>
             </section>
 
-            {currentTrack && (
-                <button className={styles.nowPlaying} onClick={onOpenPlayer}>
-                    <span className={styles.nowCover}>
-                        {currentTrack.coverUrl ? <img src={currentTrack.coverUrl} alt="" /> : "♫"}
-                    </span>
-                    <span className={styles.nowText}>
-                        <strong>{currentTrack.title}</strong>
-                        <small>{currentTrack.artist}</small>
-                    </span>
-                    <span
-                        className={styles.playButton}
-                        role="button"
-                        aria-label={isPlaying ? "暂停" : "播放"}
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            onTogglePlay();
-                        }}
-                    >
-                        {isPlaying ? "Ⅱ" : "▶"}
-                    </span>
-                </button>
-            )}
+}
         </main>
     );
 }
