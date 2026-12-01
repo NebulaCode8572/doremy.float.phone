@@ -258,7 +258,6 @@ export default function MusicApp({ onClose }: Props) {
         const neteaseOk = isNeteaseConfigured();
         setHasNetease(neteaseOk);
         if (neteaseOk) {
-            setTab("recommend");
             // API address may have changed — clear old cache and reload playlists
             kvRemove("music-playlists-cache");
             setPlaylistsLoading(true);
@@ -270,7 +269,6 @@ export default function MusicApp({ onClose }: Props) {
                 if (p.length > 0) kvSet("music-playlists-cache", JSON.stringify(p));
             }).catch(() => setPlaylistsLoading(false));
         } else {
-            setTab("local");
             kvRemove("music-playlists-cache");
             setPlaylists([]);
             setPlaylistsLoading(false);
@@ -322,8 +320,6 @@ export default function MusicApp({ onClose }: Props) {
             {tab === "together" && (
                 <MusicTogetherHome
                     currentTrack={player.currentTrack}
-                    isPlaying={player.isPlaying}
-                    onTogglePlay={player.togglePlay}
                     onOpenPlayer={player.openFullPlayer}
                     onExplore={() => setTab(hasNetease ? "recommend" : "local")}
                 />
