@@ -1465,19 +1465,32 @@ export function deleteChatSession(sessionId: string) {
 
 // 把一个会话的全部消息挪到另一个会话名下（重复会话合并用）。
 // 两边的 order 序号各自从 0 起，直接混排会串位，挪完后按时间重排目标会话。
-export function reassignChatSessionMessages(fromSessionId: string, toSessionId: string): number {
+export async function reassignChatSessionMessages(fromSessionId: string, toSessionId: string): Promise<number> {
     if (fromSessionId === toSessionId) return 0;
-    const changed: ChatMessage[] = [];
-    _messagesCache = _messagesCache.map(message => {
-        if (message.sessionId !== fromSessionId) return message;
-        const updated = { ...message, sessionId: toSessionId };
-        changed.push(updated);
-        return updated;
-    });
-    if (changed.length === 0) return 0;
-    dbPutMessages(changed);
-    reindexSessionMessageOrdersByTime(toSessionId);
-    return changed.length;
+    await hydrateChatStorage();
+    const movedCount = await dbRedirectChatMessages([[fromSessionId, toSessionId]]);
+    if (movedCount === 0) return 0;
+
+    _fullyLoadedSessionIds.delete(fromSessionId);
+    _fullyLoadedSessionIds.delete(toSessionId);
+    _sessionNextOrderCache.delete(fromSessionId);
+    _sessionNextOrderCache.delete(toSessionId);
+    _messagesCache = _messagesCache.filter(message =>
+        message.sessionId !== fromSessionId && message.sessionId !== toSessionId
+    );
+
+    const latest = await dbLoadLatestChatMessagePage(toSessionId, 1);
+    mergeSessionMessageCache(toSessionId, latest.messages);
+    const last = latest.messages[latest.messages.length - 1];
+    _sessionNextOrderCache.set(toSessionId,
+        last && typeof last.order === "number" && Number.isFinite(last.order)
+            ? last.order + 1
+            : latest.totalCount,
+    );
+    const refreshed = refreshSessionPreviewMetadata(_sessionsCache);
+    _sessionsCache = refreshed.items;
+    if (refreshed.changed) dbPutSessions(refreshed.items);
+    return movedCount;
 }
 
 // ── CRUD for Messages ─────────────────────────
