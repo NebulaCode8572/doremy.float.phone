@@ -1259,9 +1259,24 @@ export function hydrateChatStorage(): Promise<void> {
         // that are actually redirected are read and rewritten.
         const redirectedMessages = await dbRedirectChatMessages(Array.from(normalizedSessions.redirects.entries()));
 
-        // Keep only one newest row per session in RAM. The visible chat page fetches
-        // its own 50-row page, and full history is fetched only by operations that need it.
-        const latestPages: ChatMessage[] = [];
+        // Normally only the latest row per session is retained. If legacy migration
+        // failed, initChatDb deliberately returns the intact localStorage snapshot;
+        // preserve it and mark those sessions complete rather than replacing it.
+        _messagesCache = data.messages;
+        if (data.messages.length > 0) {
+            for (const session of normalizedSessions.items) {
+                const rows = data.messages.filter(message => message.sessionId === session.id);
+                if (rows.length > 0) {
+                    _fullyLoadedSessionIds.add(session.id);
+                    const latest = [...rows].sort(compareChatMessages).at(-1);
+                    _sessionNextOrderCache.set(session.id,
+                        latest && typeof latest.order === "number" && Number.isFinite(latest.order)
+                            ? latest.order + 1
+                            : rows.length,
+                    );
+                }
+            }
+        }
         const sessions = normalizedSessions.items;
         const batchSize = 8;
         for (let start = 0; start < sessions.length; start += batchSize) {
@@ -1269,7 +1284,7 @@ export function hydrateChatStorage(): Promise<void> {
             const pages = await Promise.all(batch.map(session => dbLoadLatestChatMessagePage(session.id, 1)));
             pages.forEach((page, index) => {
                 const sessionId = batch[index].id;
-                latestPages.push(...page.messages);
+                if (!_fullyLoadedSessionIds.has(sessionId)) mergeSessionMessageCache(sessionId, page.messages);
                 const latest = page.messages[page.messages.length - 1];
                 const latestOrder = typeof latest?.order === "number" && Number.isFinite(latest.order)
                     ? latest.order + 1
@@ -1277,8 +1292,6 @@ export function hydrateChatStorage(): Promise<void> {
                 _sessionNextOrderCache.set(sessionId, latestOrder);
             });
         }
-        _messagesCache = latestPages;
-
         const refreshedSessions = refreshSessionPreviewMetadata(normalizedSessions.items);
         const restoredContacts = restoreContactsForPrivateSessions(normalizedContacts.items, normalizedSessions.items);
         _contactsCache = restoredContacts.items;
