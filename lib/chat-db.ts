@@ -248,10 +248,13 @@ export async function dbRedirectChatMessages(redirects: Array<[string, string]>)
         ]);
         if (source.length === 0) continue;
         const combined = [...target, ...source.map(message => ({ ...message, sessionId: toSessionId }))];
-        combined.sort(compareMessageRows);
-        const normalized = combined.map((message, index) =>
-            message.order === index ? message : { ...message, order: index },
-        );
+        // Duplicate sessions each have their own order sequence; merge by absolute
+        // timestamp first, then assign one contiguous order sequence for the target.
+        combined.sort((a, b) => {
+            const timeDiff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+            return timeDiff !== 0 ? timeDiff : a.id.localeCompare(b.id);
+        });
+        const normalized = combined.map((message, index) => ({ ...message, order: index }));
         await chatDb.transaction("rw", chatDb.messages, async () => {
             await chatDb.messages.bulkPut(normalized);
             await chatDb.messages.where("sessionId").equals(fromSessionId).delete();
