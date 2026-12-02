@@ -226,7 +226,10 @@ export async function dbLoadLatestCharacterStateMessage(
     }
 
     if (candidates.length === 0) return null;
-    candidates.sort(compareMessageRows);
+    candidates.sort((a, b) => {
+        const timeDiff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        return timeDiff !== 0 ? timeDiff : a.id.localeCompare(b.id);
+    });
     return candidates[candidates.length - 1];
 }
 
