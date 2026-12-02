@@ -1,7 +1,7 @@
 import { loadCharacters } from "./character-storage";
 import { normalizeBilingualTextInput, splitBilingualText } from "./bilingual-text";
 import { previewMessagesForApi, sendLLMRequest } from "./chat-engine";
-import { getChatMessagePreview, loadChatMessagesAsync, loadChatSessions, type ChatMessage, type ChatSession } from "./chat-storage";
+import { getChatMessagePreview, hydrateChatStorage, loadChatMessagesAsync, loadChatSessions, type ChatMessage, type ChatSession } from "./chat-storage";
 import {
   CHECKPHONE_APP_SPECS,
   type CheckPhoneAssetsPayload,
@@ -988,6 +988,7 @@ function extractRealMoments(characterId: string, userName: string): CheckPhoneCh
 }
 
 async function buildRealCheckPhoneChatPayloadAsync(characterId: string): Promise<CheckPhoneChatPayload> {
+  await hydrateChatStorage();
   const sessions = loadChatSessions();
   const userName = resolveUserIdentity(characterId, "checkphone")?.name ?? "用户";
   const directSession = sessions.find(session => !session.isGroup && session.contactId === characterId);
