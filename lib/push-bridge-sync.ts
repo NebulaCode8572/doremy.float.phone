@@ -12,7 +12,7 @@ import {
     addChatContact,
     loadChatContacts,
     type ChatMessage,
-    loadChatMessages,
+    loadChatMessagesAsync,
 } from "./chat-storage";
 import { loadCharacters } from "./character-storage";
 import { kvGet, kvRemove, kvSet } from "./kv-db";
@@ -116,7 +116,7 @@ async function buildRuleSnapshot(rule: BridgeRule): Promise<Record<string, unkno
     if (!chat?.characterId || !chat.requestReply) return null;
     try {
         const session = ensureSessionFor(chat.characterId);
-        const history = loadChatMessages(session.id);
+        const history = await loadChatMessagesAsync(session.id);
         const historyRole = chat.historyRole && chat.historyRole !== chat.role ? chat.historyRole : undefined;
         const synthetic: ChatMessage = {
             id: `_bridge_sentinel_${rule.id}`,
@@ -301,7 +301,7 @@ async function buildScreenChatSnapshot(): Promise<Record<string, unknown> | null
     if (!screen.enabled || !screen.characterId) return null;
     try {
         const session = ensureSessionFor(screen.characterId);
-        const history = loadChatMessages(session.id);
+        const history = await loadChatMessagesAsync(session.id);
         const synthetic: ChatMessage = {
             id: "_screen_chat_sentinel",
             sessionId: session.id,
