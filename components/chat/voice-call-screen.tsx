@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useCallback, type CSSProperties } from "re
 import { Code, X } from "lucide-react";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import { CHAT_SESSION_CSS_EXAMPLE } from "@/lib/css-examples";
-import { ChatSession, ChatMessage, loadChatMessages, pushChatMessage, getLatestCharacterStateValues, updateChatMessage, deleteChatMessage, loadChatAppSettings, saveChatAppSettings } from "@/lib/chat-storage";
+import { ChatSession, ChatMessage, loadChatMessagesAsync, pushChatMessage, getLatestCharacterStateValuesAsync, updateChatMessage, deleteChatMessage, loadChatAppSettings, saveChatAppSettings } from "@/lib/chat-storage";
 import { getStatusRegionConfig, isCustomStatusRegionActive } from "@/lib/chat-status-region";
 import type { StateValue } from "@/lib/chat-storage";
 import { parseStateValues, mergeStateValues } from "@/lib/state-value-parser";
@@ -321,44 +321,35 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
     // ── Connecting animation (3s fake dial) ─────────
 
     useEffect(() => {
+        let cancelled = false;
+        let connectTimer: NodeJS.Timeout | undefined;
         cancelFollowUp(session.id);
         // 通话期间不打扰：撤掉这个会话已挂在服务端的离线预约。
         // 通话里系统看不见你的文字回复，会误判成沉默、到点弹一条主动消息
         //（只在通知里出现，聊天室里没有对应记录——人明明在电话里聊着）。
         void suspendBailoutsForCall(session.id);
 
-        // Resolve user name
         const ui = resolveUserIdentity(session.contactId, "chat");
         userNameRef.current = ui?.name || "你";
-
-        // Load existing messages for context
-        messagesRef.current = loadChatMessages(session.id);
-
-        // Insert system message (skip if already exists from strict mode remount)
-        const lastMsg = messagesRef.current[messagesRef.current.length - 1];
-        const initRole = initiator === "character" ? "assistant" : "user";
-        if (!lastMsg || !(lastMsg.content.includes("发起了语音通话"))) {
-            const callMsg = initiator === "character"
-                ? `[我向${userNameRef.current}发起了语音通话]`
-                : `[我向${character.name}发起了语音通话]`;
-            const sysMsg = pushChatMessage({
-                sessionId: session.id,
-                role: initRole,
-                content: callMsg,
-            });
-            messagesRef.current = [...messagesRef.current, sysMsg];
-        }
-
-        // User-initiated: auto-connect after 3s fake dial
-        // Character-initiated: wait for user to accept
-        let connectTimer: NodeJS.Timeout | undefined;
-        if (initiator !== "character") {
-            connectTimer = setTimeout(() => {
-                setCallState("IDLE");
-            }, 3000);
-        }
+        void loadChatMessagesAsync(session.id).then(history => {
+            if (cancelled) return;
+            messagesRef.current = history;
+            const lastMsg = messagesRef.current[messagesRef.current.length - 1];
+            const initRole = initiator === "character" ? "assistant" : "user";
+            if (!lastMsg || !(lastMsg.content.includes("发起了语音通话"))) {
+                const callMsg = initiator === "character"
+                    ? `[我向${userNameRef.current}发起了语音通话]`
+                    : `[我向${character.name}发起了语音通话]`;
+                const sysMsg = pushChatMessage({ sessionId: session.id, role: initRole, content: callMsg });
+                messagesRef.current = [...messagesRef.current, sysMsg];
+            }
+            if (initiator !== "character") {
+                connectTimer = setTimeout(() => setCallState("IDLE"), 3000);
+            }
+        }).catch(error => console.warn("[VoiceCall] history load failed:", error));
 
         return () => {
+            cancelled = true;
             if (connectTimer) clearTimeout(connectTimer);
             if (timerRef.current) clearInterval(timerRef.current);
         };
@@ -395,7 +386,7 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
 
     // ── AI response processing (same logic as chat-room) ──
 
-    const processAIResponse = useCallback((aiResponseText: string): { cleanParts: string[]; stateValues: StateValue[]; messageIds: string[]; speechMessageIds: string[] } => {
+    const processAIResponse = useCallback(async (aiResponseText: string): Promise<{ cleanParts: string[]; stateValues: StateValue[]; messageIds: string[]; speechMessageIds: string[] }> => {
         // 本轮回合落进聊天记录的消息 id。字幕要带着它们，编辑 / 删除 / 重新生成
         // 才能定位到真实记录——而不只是改屏幕上那一行字。
         const createdMessageIds: string[] = [];
@@ -403,7 +394,7 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
         // 贴纸、红包这类没有台词的富媒体消息不挂，免得复听按钮重复又对不上语音。
         const speechMessageIds: string[] = [];
         // Use shared parseAIResponse for full rich media support (stickers, quotes, etc.)
-        const previousState = getLatestCharacterStateValues(session.contactId);
+        const previousState = await getLatestCharacterStateValuesAsync(session.contactId);
 
         const { parts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(aiResponseText, previousState);
 
@@ -529,7 +520,7 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
             if (stateRef.current === "ENDED") return;
 
             // 4. Process response
-            const { cleanParts, messageIds, speechMessageIds } = processAIResponse(aiResponseText);
+            const { cleanParts, messageIds, speechMessageIds } = await processAIResponse(aiResponseText);
             const displayText = cleanParts.join("\n");
             const speechText = stripBilingualForSpeech(displayText);
 
@@ -568,12 +559,12 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
                         void persistCallAudio(audioBlob, {
                             sessionId: session.id,
                             characterId: session.contactId,
-                        }).then(ref => {
+                        }).then(async ref => {
                             if (!ref) return;
                             // 一轮可能出多段文本，而语音是整轮合一次：挂在第一段上。
                             const targetId = speechMessageIds[0];
                             if (!targetId) return;
-                            const target = loadChatMessages(session.id).find(item => item.id === targetId);
+                            const target = (await loadChatMessagesAsync(session.id)).find(item => item.id === targetId);
                             if (!target) return;
                             updateChatMessage(targetId, {
                                 mediaData: { ...(target.mediaData || {}), callAudioRef: ref },
@@ -944,7 +935,7 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
     }, [session.contactId, playCallAudio]);
 
     /** 编辑一句：改写真实记录 + 同步字幕文本，并作废这句的音频缓存。 */
-    const handleEditSubtitle = useCallback((sub: SubtitleEntry, next: string) => {
+    const handleEditSubtitle = useCallback(async (sub: SubtitleEntry, next: string) => {
         releaseAudioRefs(sub.messageIds);
         const ids = sub.messageIds ?? [];
         if (ids.length > 0) updateChatMessage(ids[0], { content: next });
@@ -952,11 +943,11 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
             ? { ...item, text: next, speechText: item.role === "assistant" ? next : undefined }
             : item));
         audioCacheRef.current.delete(sub.id);
-        messagesRef.current = loadChatMessages(session.id);
+        messagesRef.current = await loadChatMessagesAsync(session.id);
     }, [session.id]);
 
     /** 删除一句：先删真实记录，再摘掉字幕。 */
-    const handleDeleteSubtitle = useCallback((sub: SubtitleEntry) => {
+    const handleDeleteSubtitle = useCallback(async (sub: SubtitleEntry) => {
         releaseAudioRefs(sub.messageIds);
         for (const id of sub.messageIds ?? []) deleteChatMessage(id);
         setSubtitles(prev => prev.filter(item => item.id !== sub.id));
@@ -971,7 +962,7 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
      * 界面侧也只对「最后一条角色字幕」开放：它要删掉这句之后的记录，
      * 对中间句开放会把用户后面说的话一起级联删掉。
      */
-    const handleRegenerateSubtitle = useCallback((sub: SubtitleEntry) => {
+    const handleRegenerateSubtitle = useCallback(async (sub: SubtitleEntry) => {
         if (stateRef.current !== "IDLE") return;
         releaseAudioRefs(sub.messageIds);
         for (const id of sub.messageIds ?? []) deleteChatMessage(id);
