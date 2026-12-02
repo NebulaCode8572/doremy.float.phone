@@ -1141,6 +1141,7 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
 export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [liveCSS, setLiveCSS] = useState(session.customCSS || "");
     const [messages, setMessages] = useState<ChatMessage[]>([]);
+    const [callHistorySnapshot, setCallHistorySnapshot] = useState<{ sessionId: string; messages: ChatMessage[] } | null>(null);
     const [transientMessages, setTransientMessages] = useState<ChatMessage[]>([]);
     const [stickerReady, setStickerReady] = useState(false);
     const [character, setCharacter] = useState<Character | null>(() => {
@@ -5445,6 +5446,24 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         return projected;
     }, [dedupedMessages, normalizeDisplayParts, renderDisplayText]);
 
+    // Full call grouping needs both call boundaries and call-origin messages. Avoid
+    // loading an entire conversation for ordinary chats; fetch it lazily only once a
+    // call-related message enters the visible page.
+    useEffect(() => {
+        const hasCallContext = messages.some(message =>
+            message.origin === "call"
+            || isCallSysMsg(message)
+            || message.mediaData?.callStartMarker === true
+            || message.mediaData?.callEndMarker === true
+        );
+        if (!hasCallContext || callHistorySnapshot?.sessionId === session.id) return;
+        let cancelled = false;
+        void loadChatMessagesAsync(session.id).then(history => {
+            if (!cancelled) setCallHistorySnapshot({ sessionId: session.id, messages: history });
+        }).catch(error => console.warn("[ChatRoom] call history load failed:", error));
+        return () => { cancelled = true; };
+    }, [messages, session.id, callHistorySnapshot?.sessionId]);
+
     // Build a map: startMsgId → { startIdx, endIdx, duration }
     // and a set of all message indices that belong to a voice call group
     // 全量预计算：不看已渲染的那几十条，直接翻整个会话算出所有通话区间，
@@ -5467,7 +5486,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             memberIds: Set<string>;
         };
         const ranges: CallRange[] = [];
-        const allStored = loadChatMessages(session.id).filter(m => !isReadingDiscussMessage(m));
+        const sourceHistory = callHistorySnapshot?.sessionId === session.id
+            ? callHistorySnapshot.messages
+            : loadChatMessages(session.id);
+        const allStored = sourceHistory.filter(m => !isReadingDiscussMessage(m));
 
         let i = 0;
         while (i < allStored.length) {
@@ -5658,7 +5680,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }
 
         return { groups, memberSet };
-    }, [projectedMessages, session.id]);
+    }, [callHistorySnapshot, projectedMessages, session.id]);
 
     const getSelectableStoredMessageId = useCallback((msg: RenderChatMessage): string | null => {
         const id = msg.displaySourceId || msg.id;
