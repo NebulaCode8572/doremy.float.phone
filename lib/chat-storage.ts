@@ -853,6 +853,7 @@ let _messagesCache: ChatMessage[] = [];
 // Next order is tracked per session so app startup does not need every message row.
 const _sessionNextOrderCache = new Map<string, number>();
 const _fullyLoadedSessionIds = new Set<string>();
+const _redirectingSessionPairs = new Set<string>();
 let _hydrated = false;
 let _hydratePromise: Promise<void> | null = null;
 
@@ -1059,21 +1060,46 @@ function restoreContactsForPrivateSessions(contacts: ChatContact[], sessions: Ch
 
 function redirectMessagesToPreferredSessions(redirects: Map<string, string>): number {
     if (redirects.size === 0) return 0;
-    const affectedSessionIds = new Set<string>();
     const changedMessages: ChatMessage[] = [];
-
     _messagesCache = _messagesCache.map(message => {
         const nextSessionId = redirects.get(message.sessionId);
         if (!nextSessionId || nextSessionId === message.sessionId) return message;
-        affectedSessionIds.add(nextSessionId);
         const updated = { ...message, sessionId: nextSessionId };
         changedMessages.push(updated);
         return updated;
     });
 
-    if (changedMessages.length === 0) return 0;
-    dbPutMessages(changedMessages);
-    affectedSessionIds.forEach(reindexSessionMessageOrders);
+    // The in-memory cache is intentionally partial now. Never treat the few cached
+    // rows as the whole source session: move the complete histories inside IndexedDB.
+    for (const [fromSessionId, toSessionId] of redirects) {
+        if (!fromSessionId || !toSessionId || fromSessionId === toSessionId) continue;
+        const key = `${fromSessionId}\x1f${toSessionId}`;
+        if (_redirectingSessionPairs.has(key)) continue;
+        _redirectingSessionPairs.add(key);
+        void dbRedirectChatMessages([[fromSessionId, toSessionId]]).then(async () => {
+            _fullyLoadedSessionIds.delete(fromSessionId);
+            _fullyLoadedSessionIds.delete(toSessionId);
+            _sessionNextOrderCache.delete(fromSessionId);
+            _messagesCache = _messagesCache.filter(message =>
+                message.sessionId !== fromSessionId && message.sessionId !== toSessionId
+            );
+            const latest = await dbLoadLatestChatMessagePage(toSessionId, 1);
+            mergeSessionMessageCache(toSessionId, latest.messages);
+            const last = latest.messages[latest.messages.length - 1];
+            _sessionNextOrderCache.set(toSessionId,
+                last && typeof last.order === "number" && Number.isFinite(last.order)
+                    ? last.order + 1
+                    : latest.totalCount,
+            );
+            const refreshed = refreshSessionPreviewMetadata(_sessionsCache);
+            _sessionsCache = refreshed.items;
+            if (refreshed.changed) dbPutSessions(refreshed.items);
+        }).catch(error => {
+            console.warn("[ChatStorage] duplicate-session history redirect failed:", error);
+        }).finally(() => {
+            _redirectingSessionPairs.delete(key);
+        });
+    }
     return changedMessages.length;
 }
 
