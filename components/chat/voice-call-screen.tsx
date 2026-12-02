@@ -952,7 +952,7 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
         for (const id of sub.messageIds ?? []) deleteChatMessage(id);
         setSubtitles(prev => prev.filter(item => item.id !== sub.id));
         audioCacheRef.current.delete(sub.id);
-        messagesRef.current = loadChatMessages(session.id);
+        messagesRef.current = await loadChatMessagesAsync(session.id);
     }, [session.id]);
 
     /**
@@ -969,7 +969,7 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
         setSubtitles(prev => prev.filter(item => item.id !== sub.id));
         audioCacheRef.current.delete(sub.id);
         // 先同步内存上下文再重开，否则角色会看见刚被删掉的那句
-        messagesRef.current = loadChatMessages(session.id);
+        messagesRef.current = await loadChatMessagesAsync(session.id);
         void runConversationTurn();
     }, [session.id, runConversationTurn]);
 
