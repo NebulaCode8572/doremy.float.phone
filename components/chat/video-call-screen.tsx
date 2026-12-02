@@ -763,7 +763,7 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
         for (const id of sub.messageIds ?? []) deleteChatMessage(id);
         setSubtitles(prev => prev.filter(item => item.id !== sub.id));
         audioCacheRef.current.delete(sub.id);
-        messagesRef.current = loadChatMessages(session.id);
+        messagesRef.current = await loadChatMessagesAsync(session.id);
         window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId: session.id } }));
     }, [session.id]);
 
@@ -778,7 +778,7 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
         for (const id of sub.messageIds ?? []) deleteChatMessage(id);
         setSubtitles(prev => prev.filter(item => item.id !== sub.id));
         audioCacheRef.current.delete(sub.id);
-        messagesRef.current = loadChatMessages(session.id);
+        messagesRef.current = await loadChatMessagesAsync(session.id);
         void runConversationTurn();
     }, [session.id, runConversationTurn]);
 
