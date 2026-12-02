@@ -6,7 +6,7 @@ import {
     dbPutMessage, dbPutMessageAndWait, dbDeleteMessage, dbDeleteMessagesBySession, dbDeleteMessagesByIds,
     dbPutMessages, dbPutSessions, dbPutContacts, dbDeleteSession,
     dbReplaceContacts, dbReplaceSessions, dbBulkPutMessages,
-    dbLoadLatestChatMessagePage, dbLoadOlderChatMessagePage,
+    dbLoadLatestChatMessagePage, dbLoadOlderChatMessagePage, dbRedirectChatMessages,
     type ChatMessagePage, type ChatMessagePageCursor,
 } from "./chat-db";
 import { resolveUserIdentity } from "./settings-storage";
@@ -1441,6 +1441,24 @@ export async function loadOlderChatMessagePage(
 ): Promise<ChatMessagePage> {
     await hydrateChatStorage();
     return dbLoadOlderChatMessagePage(sessionId, cursor, pageSize);
+}
+
+
+/**
+ * Full-history read for operations that genuinely need the complete conversation
+ * (AI generation, export, and whole-response editing). UI rendering should use pages.
+ */
+export async function loadChatMessagesAsync(sessionId: string): Promise<ChatMessage[]> {
+    await hydrateChatStorage();
+    const messages = await chatDb.messages.where("sessionId").equals(sessionId).toArray();
+    messages.sort(compareChatMessages);
+    const normalized = normalizeLegacyTextToolHistory(messages);
+    if (normalized.changedMessages.length > 0) {
+        dbPutMessages(normalized.changedMessages);
+    }
+    const otherSessions = _messagesCache.filter(message => message.sessionId !== sessionId);
+    _messagesCache = [...otherSessions, ...normalized.items];
+    return normalized.items;
 }
 
 
