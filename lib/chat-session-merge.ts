@@ -121,13 +121,13 @@ export function findPromptableDuplicateSessionGroups(): DuplicateSessionGroup[] 
     return findDuplicateSessionGroups().filter(group => !dismissed.has(group.signature));
 }
 
-export function mergeDuplicateSessionGroup(group: DuplicateSessionGroup): void {
+export async function mergeDuplicateSessionGroup(group: DuplicateSessionGroup): Promise<void> {
     const [target, ...rest] = group.sessions;
     if (!target || rest.length === 0) return;
 
     for (const source of rest) {
         // 线上消息挪过去（目标会话按时间重排序号）
-        reassignChatSessionMessages(source.id, target.id);
+        await reassignChatSessionMessages(source.id, target.id);
         // 线下记录并入（saveChatOfflineTurns 会按 createdAt 排序）
         const sourceTurns = loadChatOfflineTurns(source.id);
         if (sourceTurns.length > 0) {
