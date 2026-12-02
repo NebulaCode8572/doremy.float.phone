@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
-import { ChatSession, ChatMessage, loadChatMessages, pushChatMessage, updateChatMessage, getLatestCharacterStateValues, resolveChatUserAvatar } from "@/lib/chat-storage";
+import { ChatSession, ChatMessage, loadChatMessagesAsync, pushChatMessage, updateChatMessage, getLatestCharacterStateValuesAsync, resolveChatUserAvatar } from "@/lib/chat-storage";
 import { getStatusRegionConfig, isCustomStatusRegionActive } from "@/lib/chat-status-region";
 import { generateGroupChatCompletion } from "@/lib/group-chat-engine";
 import { parseAIResponse } from "@/lib/rich-message-parser";
@@ -185,31 +185,32 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
 
     // ── Init ─────────────────────────────────────────
     useEffect(() => {
+        let cancelled = false;
+        let connectTimer: NodeJS.Timeout | undefined;
         cancelFollowUp(session.id);
         // 通话期间不打扰：撤掉已挂在服务端的离线预约（详见 voice-call-screen）
         void suspendBailoutsForCall(session.id);
         const ui = resolveUserIdentity(undefined, "group_chat");
         userNameRef.current = ui?.name || "你";
         userAvatarRef.current = resolveChatUserAvatar(session, ui?.avatarUrl) || null;
-        messagesRef.current = loadChatMessages(session.id);
-
-        const lastMsg = messagesRef.current[messagesRef.current.length - 1];
-        const initRole = initiator === "character" ? "assistant" : "user";
-        if (!lastMsg || !(lastMsg.content.includes(`发起了${callTypeLabel}`))) {
-            const callMsg = `[我向群聊发起了${callTypeLabel}]`;
-            const initCharId = initiator === "character" ? characters.find(c => c.name === initiatorName)?.id : undefined;
-            const sysMsg = pushChatMessage({
-                sessionId: session.id, role: initRole, content: callMsg,
-                ...(initCharId ? { senderCharacterId: initCharId, senderName: initiatorName } : {}),
-            });
-            messagesRef.current = [...messagesRef.current, sysMsg];
-        }
-
-        let connectTimer: NodeJS.Timeout | undefined;
-        if (initiator !== "character") {
-            connectTimer = setTimeout(() => setCallState("IDLE"), 3000);
-        }
+        void loadChatMessagesAsync(session.id).then(history => {
+            if (cancelled) return;
+            messagesRef.current = history;
+            const lastMsg = messagesRef.current[messagesRef.current.length - 1];
+            const initRole = initiator === "character" ? "assistant" : "user";
+            if (!lastMsg || !(lastMsg.content.includes(`发起了${callTypeLabel}`))) {
+                const callMsg = `[我向群聊发起了${callTypeLabel}]`;
+                const initCharId = initiator === "character" ? characters.find(c => c.name === initiatorName)?.id : undefined;
+                const sysMsg = pushChatMessage({
+                    sessionId: session.id, role: initRole, content: callMsg,
+                    ...(initCharId ? { senderCharacterId: initCharId, senderName: initiatorName } : {}),
+                });
+                messagesRef.current = [...messagesRef.current, sysMsg];
+            }
+            if (initiator !== "character") connectTimer = setTimeout(() => setCallState("IDLE"), 3000);
+        }).catch(error => console.warn("[GroupCall] history load failed:", error));
         return () => {
+            cancelled = true;
             if (connectTimer) clearTimeout(connectTimer);
             if (timerRef.current) clearInterval(timerRef.current);
         };
@@ -270,7 +271,7 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
 
                 const { parts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(
                     r.responseText,
-                    getLatestCharacterStateValues(r.characterId),
+                    await getLatestCharacterStateValuesAsync(r.characterId),
                 );
                 const textParts = parts.filter(p => !p.mediaType && p.content.trim());
                 const displayText = textParts.map(p => p.content).join("\n");
@@ -318,9 +319,9 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
                             void persistCallAudio(audioBlob, {
                                 sessionId: session.id,
                                 characterId: r.characterId,
-                            }).then(ref => {
+                            }).then(async ref => {
                                 if (!ref) return;
-                                const target = loadChatMessages(session.id).find(item => item.id === aiMsg.id);
+                                const target = (await loadChatMessagesAsync(session.id)).find(item => item.id === aiMsg.id);
                                 if (!target) return;
                                 updateChatMessage(aiMsg.id, {
                                     mediaData: { ...(target.mediaData || {}), callAudioRef: ref },
