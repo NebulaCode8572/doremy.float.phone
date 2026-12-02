@@ -2002,9 +2002,8 @@ export async function buildChatPromptMessages(
     }
     const toolsAllowed = options?.toolsAllowed !== false && !isOfflineMode;
     const enabledTools = toolsAllowed ? getEnabledTools(resolvedAppId) : [];
-    const hasLifeTools = enabledTools.some(tool => tool.source === "life");
     const toolsEnabled = enabledTools.length > 0
-        && (options?.forceEnableTools === true || hasLifeTools || memoPromptEnabled || presetIncludesToolsMacro(preset, resolvedAppId, effectiveAppTags));
+        && (options?.forceEnableTools === true || memoPromptEnabled || presetIncludesToolsMacro(preset, resolvedAppId, effectiveAppTags));
     const usesNativeActions = Boolean(toolsEnabled && nativeToolProtocolForConfig(config));
     const { recentBlocks, truncatedHistory, wbActivationContext, unifiedRecentItems } = prepareShortTermContext(character.id, resolvedAppId, {
         history: historyForPrompt,
@@ -2038,13 +2037,6 @@ export async function buildChatPromptMessages(
     const longTermMemories = [
         memResults ? formatLongTermMemories(memResults) : "",
         memoDigest,
-        // 生活共同事实已经由短期时间线的 life 条目注入；旧 buildLifeMemoryContext
-        // 再把同一批事实拼进长期块，会让同一件事在提示词里出现两遍。
-        // 这里只保留“当前生活状态”，历史事实交给统一短期时间线。
-        ...(options?.isolatedPromptContext === true ? [] : [
-            buildLifePresenceContext(character.id),
-            buildCharacterEconomyContext(character.id),
-        ]),
     ].filter(Boolean).join("\n\n");
     const coreMemories = coreResults ? formatCoreMemories(coreResults) : "";
     const scheduleSummary = buildCalendarScheduleMarker("character", character.id, getWeekStartIso(now));
