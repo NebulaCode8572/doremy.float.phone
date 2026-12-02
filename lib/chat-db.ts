@@ -27,6 +27,13 @@ class ChatDatabase extends Dexie {
             sessions: "id, contactId",
             contacts: "id, characterId",
         });
+        // Character state lookup can now find the newest state-bearing message
+        // without hydrating every conversation into memory.
+        this.version(3).stores({
+            messages: "id, sessionId, createdAt, senderCharacterId, [sessionId+order+createdAt+id], [senderCharacterId+order+createdAt+id]",
+            sessions: "id, contactId",
+            contacts: "id, characterId",
+        });
     }
 }
 
@@ -155,6 +162,72 @@ export async function dbLoadOlderChatMessagePage(
         totalCount,
         nextCursor: messages.length > 0 ? toPageCursor(messages[0]) : null,
     };
+}
+
+
+/**
+ * Find the latest state-bearing message for one character across private sessions
+ * and group messages authored by that character. Uses compound indexes and only
+ * falls back to per-session reads for legacy rows without stable order values.
+ */
+export async function dbLoadLatestCharacterStateMessage(
+    characterId: string,
+    privateSessionIds: string[],
+    before?: { createdAt: string; id: string },
+): Promise<ChatMessage | null> {
+    if (!characterId) return null;
+    const candidates: ChatMessage[] = [];
+    const isEligible = (message: ChatMessage): boolean => {
+        if (!Array.isArray(message.stateValues) || message.stateValues.length === 0) return false;
+        if (!before) return true;
+        const timeDiff = new Date(message.createdAt).getTime() - new Date(before.createdAt).getTime();
+        return timeDiff < 0 || (timeDiff === 0 && message.id < before.id);
+    };
+
+    for (const sessionId of privateSessionIds) {
+        const rows = chatDb.messages.where("sessionId").equals(sessionId);
+        const total = await rows.count();
+        if (total === 0) continue;
+        const ordered = chatDb.messages
+            .where("[sessionId+order+createdAt+id]")
+            .between(
+                [sessionId, Dexie.minKey, Dexie.minKey, Dexie.minKey],
+                [sessionId, Dexie.maxKey, Dexie.maxKey, Dexie.maxKey],
+            );
+        if (await ordered.count() === total) {
+            const latest = await ordered.reverse().filter(isEligible).first();
+            if (latest) candidates.push(latest);
+        } else {
+            const legacy = await rows.toArray();
+            legacy.sort(compareMessageRows);
+            const latest = legacy.reverse().find(isEligible);
+            if (latest) candidates.push(latest);
+        }
+    }
+
+    const authoredRows = chatDb.messages.where("senderCharacterId").equals(characterId);
+    const authoredCount = await authoredRows.count();
+    if (authoredCount > 0) {
+        const orderedAuthored = chatDb.messages
+            .where("[senderCharacterId+order+createdAt+id]")
+            .between(
+                [characterId, Dexie.minKey, Dexie.minKey, Dexie.minKey],
+                [characterId, Dexie.maxKey, Dexie.maxKey, Dexie.maxKey],
+            );
+        if (await orderedAuthored.count() === authoredCount) {
+            const latest = await orderedAuthored.reverse().filter(isEligible).first();
+            if (latest) candidates.push(latest);
+        } else {
+            const legacy = await authoredRows.toArray();
+            legacy.sort(compareMessageRows);
+            const latest = legacy.reverse().find(isEligible);
+            if (latest) candidates.push(latest);
+        }
+    }
+
+    if (candidates.length === 0) return null;
+    candidates.sort(compareMessageRows);
+    return candidates[candidates.length - 1];
 }
 
 
