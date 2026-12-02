@@ -4793,7 +4793,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             }> = [];
 
             const currentStateByCharacter = new Map<string, StateValue[]>();
-            const getCurrentStateForCharacter = (characterId: string): StateValue[] => {
+            const getCurrentStateForCharacter = async (characterId: string): Promise<StateValue[]> => {
                 const cached = currentStateByCharacter.get(characterId);
                 if (cached) return cached;
                 const latest = await getLatestCharacterStateValuesAsync(characterId, stateCutoff ? { before: stateCutoff } : undefined);
@@ -4897,7 +4897,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const firstBatchIndex = storedMessages.findIndex(msg => msg.id === batchMessages[0].id);
         const stateCutoff = storedMessages[firstBatchIndex];
         const previousState = session.isGroup
-            ? getLatestStateValues(session.id)
+            ? await getLatestStateValuesAsync(session.id)
             : await getLatestCharacterStateValuesAsync(session.contactId, stateCutoff ? { before: stateCutoff } : undefined);
 
         const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(editedResponseContent, previousState);
