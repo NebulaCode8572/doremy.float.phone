@@ -373,7 +373,7 @@ function pollSchedules() {
         }
         pollTimedWakeSchedules(now);
         pollMenstrualPeriodCare(now);
-        pollIdleReconnect(now);
+        void pollIdleReconnect(now).catch(error => console.error("[IdleReconnect] poll failed:", error));
     } catch (e) {
         console.error("[FollowUp] pollSchedules error:", e);
     }
