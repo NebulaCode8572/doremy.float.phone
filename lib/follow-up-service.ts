@@ -8,6 +8,7 @@
 import {
     loadChatSessions,
     loadChatMessages,
+    loadChatMessagesAsync,
     pushChatMessage,
     loadAllFollowUpSchedules,
     saveFollowUpSchedule,
