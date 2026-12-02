@@ -152,6 +152,7 @@ export async function dbLoadOlderChatMessagePage(
     return {
         messages,
         hasMore,
+        totalCount,
         nextCursor: messages.length > 0 ? toPageCursor(messages[0]) : null,
     };
 }
