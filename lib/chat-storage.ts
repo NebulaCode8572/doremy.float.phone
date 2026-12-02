@@ -852,6 +852,7 @@ let _sessionsCache: ChatSession[] = [];
 let _messagesCache: ChatMessage[] = [];
 // Next order is tracked per session so app startup does not need every message row.
 const _sessionNextOrderCache = new Map<string, number>();
+const _fullyLoadedSessionIds = new Set<string>();
 let _hydrated = false;
 let _hydratePromise: Promise<void> | null = null;
 
@@ -1497,11 +1498,15 @@ export async function loadOlderChatMessagePage(
  */
 export async function loadChatMessagesAsync(sessionId: string): Promise<ChatMessage[]> {
     await hydrateChatStorage();
+    if (_fullyLoadedSessionIds.has(sessionId)) {
+        return _messagesCache.filter(message => message.sessionId === sessionId).sort(compareChatMessages);
+    }
     const messages = await chatDb.messages.where("sessionId").equals(sessionId).toArray();
     messages.sort(compareChatMessages);
     const normalized = normalizeLegacyTextToolHistory(messages);
     if (normalized.changedMessages.length > 0) dbPutMessages(normalized.changedMessages);
     mergeSessionMessageCache(sessionId, normalized.items, true);
+    _fullyLoadedSessionIds.add(sessionId);
     const latest = normalized.items[normalized.items.length - 1];
     _sessionNextOrderCache.set(sessionId,
         latest && typeof latest.order === "number" && Number.isFinite(latest.order)
