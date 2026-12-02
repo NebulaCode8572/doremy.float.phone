@@ -2921,7 +2921,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const rawResponseText = options?.rawResponseText ?? aiResponseText;
         const previousState = session.isGroup
             ? await getLatestStateValuesAsync(session.id)
-            : getLatestCharacterStateValuesAsync(session.contactId);
+            : await getLatestCharacterStateValuesAsync(session.contactId);
 
         const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue, characterRemarkForUser } = parseAIResponse(aiResponseText, previousState);
         if (!session.isGroup && characterRemarkForUser) {
@@ -4796,7 +4796,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             const getCurrentStateForCharacter = (characterId: string): StateValue[] => {
                 const cached = currentStateByCharacter.get(characterId);
                 if (cached) return cached;
-                const latest = getLatestCharacterStateValuesAsync(characterId, stateCutoff ? { before: stateCutoff } : undefined);
+                const latest = await getLatestCharacterStateValuesAsync(characterId, stateCutoff ? { before: stateCutoff } : undefined);
                 currentStateByCharacter.set(characterId, latest);
                 return latest;
             };
