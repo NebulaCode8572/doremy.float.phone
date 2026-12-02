@@ -6,7 +6,7 @@ import {
     dbPutMessage, dbPutMessageAndWait, dbDeleteMessage, dbDeleteMessagesBySession, dbDeleteMessagesByIds,
     dbPutMessages, dbPutSessions, dbPutContacts, dbDeleteSession,
     dbReplaceContacts, dbReplaceSessions, dbBulkPutMessages,
-    dbLoadLatestChatMessagePage, dbLoadOlderChatMessagePage, dbRedirectChatMessages,
+    dbLoadLatestChatMessagePage, dbLoadOlderChatMessagePage, dbRedirectChatMessages, dbRedirectChatMessages,
     type ChatMessagePage, type ChatMessagePageCursor,
 } from "./chat-db";
 import { resolveUserIdentity } from "./settings-storage";
@@ -770,6 +770,8 @@ function getSortedSessionMessages(sessionId: string): ChatMessage[] {
 }
 
 function getNextMessageOrder(sessionId: string): number {
+    const cachedNext = _sessionNextOrderCache.get(sessionId);
+    if (typeof cachedNext === "number" && Number.isFinite(cachedNext)) return cachedNext;
     let maxOrder = -1;
     for (const msg of _messagesCache) {
         if (msg.sessionId !== sessionId) continue;
@@ -848,6 +850,8 @@ const DEFAULT_CHAT_APP_SETTINGS: ChatAppSettings = {
 let _contactsCache: ChatContact[] = [];
 let _sessionsCache: ChatSession[] = [];
 let _messagesCache: ChatMessage[] = [];
+// Next order is tracked per session so app startup does not need every message row.
+const _sessionNextOrderCache = new Map<string, number>();
 let _hydrated = false;
 let _hydratePromise: Promise<void> | null = null;
 
@@ -1217,24 +1221,23 @@ function normalizeLegacyTextToolHistory(messages: ChatMessage[]): {
 function refreshSessionPreviewMetadata(sessions: ChatSession[]): NormalizedList<ChatSession> {
     let changed = false;
     const items = sessions.map(session => {
-        const lastMsg = getLastVisibleSessionMessage(session.id);
-        const nextLastMessageId = lastMsg?.id;
-        const nextPreview = lastMsg ? getChatMessagePreview(lastMsg) : "";
-        const nextUpdatedAt = lastMsg?.createdAt || session.updatedAt;
+        // A lazy cache may contain only the newest row. If that row is a hidden
+        // system/tool record, retain the already-persisted preview instead of
+        // incorrectly clearing it because older candidates have not been loaded.
+        const sessionRows = _messagesCache.filter(message => message.sessionId === session.id);
+        if (sessionRows.length === 0) return session;
+        const lastMsg = [...sessionRows].sort(compareChatMessages).reverse().find(isSessionPreviewCandidate);
+        if (!lastMsg) return session;
+        const nextLastMessageId = lastMsg.id;
+        const nextPreview = getChatMessagePreview(lastMsg);
+        const nextUpdatedAt = lastMsg.createdAt || session.updatedAt;
         if (
             session.lastMessageId === nextLastMessageId
             && (session.lastMessagePreview || "") === nextPreview
             && session.updatedAt === nextUpdatedAt
-        ) {
-            return session;
-        }
+        ) return session;
         changed = true;
-        return {
-            ...session,
-            lastMessageId: nextLastMessageId,
-            lastMessagePreview: nextPreview,
-            updatedAt: nextUpdatedAt,
-        };
+        return { ...session, lastMessageId: nextLastMessageId, lastMessagePreview: nextPreview, updatedAt: nextUpdatedAt };
     });
     return { items, changed };
 }
@@ -1247,21 +1250,43 @@ function refreshSessionPreviewMetadata(sessions: ChatSession[]): NormalizedList<
 export function hydrateChatStorage(): Promise<void> {
     if (_hydrated || typeof window === "undefined") return Promise.resolve();
     if (_hydratePromise) return _hydratePromise;
-    _hydratePromise = initChatDb().then(data => {
-        const normalizedToolHistory = normalizeLegacyTextToolHistory(data.messages);
-        _messagesCache = normalizedToolHistory.items;
-        if (normalizedToolHistory.changedMessages.length > 0) {
-            dbPutMessages(normalizedToolHistory.changedMessages);
-        }
-        let normalizedContacts = normalizeChatContacts(data.contacts);
+    _hydratePromise = initChatDb({ includeMessages: false }).then(async data => {
+        const normalizedContacts = normalizeChatContacts(data.contacts);
         const normalizedSessions = normalizeChatSessions(data.sessions);
-        const redirectedMessages = redirectMessagesToPreferredSessions(normalizedSessions.redirects);
+
+        // Duplicate-session repair is targeted: only histories belonging to sessions
+        // that are actually redirected are read and rewritten.
+        const redirectedMessages = await dbRedirectChatMessages(Array.from(normalizedSessions.redirects.entries()));
+
+        // Keep only one newest row per session in RAM. The visible chat page fetches
+        // its own 50-row page, and full history is fetched only by operations that need it.
+        const latestPages: ChatMessage[] = [];
+        const sessions = normalizedSessions.items;
+        const batchSize = 8;
+        for (let start = 0; start < sessions.length; start += batchSize) {
+            const batch = sessions.slice(start, start + batchSize);
+            const pages = await Promise.all(batch.map(session => dbLoadLatestChatMessagePage(session.id, 1)));
+            pages.forEach((page, index) => {
+                const sessionId = batch[index].id;
+                latestPages.push(...page.messages);
+                const latest = page.messages[page.messages.length - 1];
+                const latestOrder = typeof latest?.order === "number" && Number.isFinite(latest.order)
+                    ? latest.order + 1
+                    : page.totalCount;
+                _sessionNextOrderCache.set(sessionId, latestOrder);
+            });
+        }
+        _messagesCache = latestPages;
+
         const refreshedSessions = refreshSessionPreviewMetadata(normalizedSessions.items);
-        normalizedContacts = restoreContactsForPrivateSessions(normalizedContacts.items, normalizedSessions.items);
-        _contactsCache = normalizedContacts.items;
+        const restoredContacts = restoreContactsForPrivateSessions(normalizedContacts.items, normalizedSessions.items);
+        _contactsCache = restoredContacts.items;
         _sessionsCache = refreshedSessions.items;
-        if (normalizedContacts.changed) dbReplaceContacts(normalizedContacts.items);
-        if (normalizedSessions.changed || redirectedMessages > 0 || refreshedSessions.changed) dbReplaceSessions(refreshedSessions.items);
+
+        if (normalizedContacts.changed || restoredContacts.changed) dbReplaceContacts(restoredContacts.items);
+        if (normalizedSessions.changed || redirectedMessages > 0 || refreshedSessions.changed) {
+            dbReplaceSessions(refreshedSessions.items);
+        }
         _hydrated = true;
     }).catch(err => {
         console.warn("[ChatStorage] hydration failed, will retry on next call:", err);
@@ -1426,12 +1451,32 @@ export function loadChatMessages(sessionId: string, limit?: number): ChatMessage
  * these APIs query only the requested session page and do not depend on the
  * in-memory all-messages cache.
  */
+function mergeSessionMessageCache(sessionId: string, incoming: ChatMessage[], replace = false): void {
+    const existing = replace ? [] : _messagesCache.filter(message => message.sessionId === sessionId);
+    const byId = new Map<string, ChatMessage>();
+    for (const message of [...existing, ...incoming]) byId.set(message.id, message);
+    const merged = [...byId.values()].sort(compareChatMessages);
+    _messagesCache = [..._messagesCache.filter(message => message.sessionId !== sessionId), ...merged];
+}
+
 export async function loadChatMessagePage(
     sessionId: string,
     pageSize: number = CHAT_INITIAL_VISIBLE_MESSAGE_COUNT,
 ): Promise<ChatMessagePage> {
     await hydrateChatStorage();
-    return dbLoadLatestChatMessagePage(sessionId, pageSize);
+    const page = await dbLoadLatestChatMessagePage(sessionId, pageSize);
+    mergeSessionMessageCache(sessionId, page.messages, true);
+    const latest = page.messages[page.messages.length - 1];
+    if (latest) {
+        _sessionNextOrderCache.set(sessionId,
+            typeof latest.order === "number" && Number.isFinite(latest.order)
+                ? latest.order + 1
+                : page.totalCount,
+        );
+    } else {
+        _sessionNextOrderCache.set(sessionId, 0);
+    }
+    return page;
 }
 
 export async function loadOlderChatMessagePage(
@@ -1440,7 +1485,9 @@ export async function loadOlderChatMessagePage(
     pageSize: number = CHAT_LOAD_MORE_MESSAGE_COUNT,
 ): Promise<ChatMessagePage> {
     await hydrateChatStorage();
-    return dbLoadOlderChatMessagePage(sessionId, cursor, pageSize);
+    const page = await dbLoadOlderChatMessagePage(sessionId, cursor, pageSize);
+    mergeSessionMessageCache(sessionId, page.messages);
+    return page;
 }
 
 
@@ -1453,11 +1500,14 @@ export async function loadChatMessagesAsync(sessionId: string): Promise<ChatMess
     const messages = await chatDb.messages.where("sessionId").equals(sessionId).toArray();
     messages.sort(compareChatMessages);
     const normalized = normalizeLegacyTextToolHistory(messages);
-    if (normalized.changedMessages.length > 0) {
-        dbPutMessages(normalized.changedMessages);
-    }
-    const otherSessions = _messagesCache.filter(message => message.sessionId !== sessionId);
-    _messagesCache = [...otherSessions, ...normalized.items];
+    if (normalized.changedMessages.length > 0) dbPutMessages(normalized.changedMessages);
+    mergeSessionMessageCache(sessionId, normalized.items, true);
+    const latest = normalized.items[normalized.items.length - 1];
+    _sessionNextOrderCache.set(sessionId,
+        latest && typeof latest.order === "number" && Number.isFinite(latest.order)
+            ? latest.order + 1
+            : normalized.items.length,
+    );
     return normalized.items;
 }
 
@@ -1509,6 +1559,7 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
     }
 
     _messagesCache.push(newMsg);
+    _sessionNextOrderCache.set(newMsg.sessionId, newMsg.order + 1);
     dbPutMessage(newMsg);
     resolvePendingAvatarRecommendation(newMsg);
 
