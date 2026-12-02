@@ -6,6 +6,8 @@ import {
     dbPutMessage, dbPutMessageAndWait, dbDeleteMessage, dbDeleteMessagesBySession, dbDeleteMessagesByIds,
     dbPutMessages, dbPutSessions, dbPutContacts, dbDeleteSession,
     dbReplaceContacts, dbReplaceSessions, dbBulkPutMessages,
+    dbLoadLatestChatMessagePage, dbLoadOlderChatMessagePage,
+    type ChatMessagePage, type ChatMessagePageCursor,
 } from "./chat-db";
 import { resolveUserIdentity } from "./settings-storage";
 import { loadCharacters, saveCharacters } from "./character-storage";
@@ -1418,6 +1420,29 @@ export function loadChatMessages(sessionId: string, limit?: number): ChatMessage
     if (limit && limit < all.length) return all.slice(-limit);
     return all;
 }
+
+/**
+ * Async IndexedDB-backed paging for the chat UI. Unlike loadChatMessages(),
+ * these APIs query only the requested session page and do not depend on the
+ * in-memory all-messages cache.
+ */
+export async function loadChatMessagePage(
+    sessionId: string,
+    pageSize: number = CHAT_INITIAL_VISIBLE_MESSAGE_COUNT,
+): Promise<ChatMessagePage> {
+    await hydrateChatStorage();
+    return dbLoadLatestChatMessagePage(sessionId, pageSize);
+}
+
+export async function loadOlderChatMessagePage(
+    sessionId: string,
+    cursor: ChatMessagePageCursor,
+    pageSize: number = CHAT_LOAD_MORE_MESSAGE_COUNT,
+): Promise<ChatMessagePage> {
+    await hydrateChatStorage();
+    return dbLoadOlderChatMessagePage(sessionId, cursor, pageSize);
+}
+
 
 function createMessageId(): string {
     return `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
