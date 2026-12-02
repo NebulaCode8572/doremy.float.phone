@@ -1,7 +1,7 @@
 import { loadCharacters } from "./character-storage";
 import { normalizeBilingualTextInput, splitBilingualText } from "./bilingual-text";
 import { previewMessagesForApi, sendLLMRequest } from "./chat-engine";
-import { getChatMessagePreview, loadChatMessages, loadChatSessions, type ChatMessage, type ChatSession } from "./chat-storage";
+import { getChatMessagePreview, loadChatMessages, loadChatMessagesAsync, loadChatSessions, type ChatMessage, type ChatSession } from "./chat-storage";
 import {
   CHECKPHONE_APP_SPECS,
   type CheckPhoneAssetsPayload,
@@ -401,7 +401,7 @@ export async function previewCheckPhonePromptPayload(
     : await loadPhoneSnapshot(characterId, targetAppId);
   const snapshotSummary = targetAppId === "chat"
     ? [
-        formatRealChatSnapshotForPrompt(buildRealCheckPhoneChatPayload(characterId)),
+        formatRealChatSnapshotForPrompt(await buildRealCheckPhoneChatPayloadAsync(characterId)),
         snapshot?.payload ? "\n[上次完整快照摘要]\n" + formatSnapshotSummary(snapshot.payload) : "",
       ].filter(Boolean).join("\n")
     : snapshot?.payload
@@ -1070,6 +1070,77 @@ function buildRealCheckPhoneChatPayload(characterId: string): CheckPhoneChatPayl
     conversations,
     groups,
     momentsFeed,
+    contacts: [],
+  };
+}
+
+async function buildRealCheckPhoneChatPayloadAsync(characterId: string): Promise<CheckPhoneChatPayload> {
+  const sessions = loadChatSessions();
+  const userName = resolveUserIdentity(characterId, "checkphone")?.name ?? "用户";
+  const directSession = sessions.find(session => !session.isGroup && session.contactId === characterId);
+  const directMessages = directSession
+    ? normalizeVisibleChatMessages(await loadChatMessagesAsync(directSession.id))
+    : [];
+  const conversations: CheckPhoneChatPayload["conversations"] = directSession && directMessages.length > 0
+    ? [{
+        id: `real_conv_${directSession.id}`,
+        name: userName || "用户",
+        preview: getCheckPhoneRealChatText(directMessages[directMessages.length - 1]),
+        timeLabel: formatChatUiTime(directMessages[directMessages.length - 1].createdAt),
+        muted: directSession.isMuted === true,
+        pinned: directSession.isPinned === true,
+        tagLabel: "真实会话",
+        messages: directMessages.slice(-10).map(msg => ({
+          id: msg.id,
+          text: getCheckPhoneRealChatText(msg),
+          timeLabel: formatChatUiTime(msg.createdAt),
+          direction: msg.role === "user" ? "incoming" as const : "outgoing" as const,
+        })),
+      }]
+    : [];
+
+  const chars = loadCharacters();
+  const groupSessions = sessions.filter(session => session.isGroup && session.participantIds?.includes(characterId));
+  const groupHistories = await Promise.all(groupSessions.map(async session => ({
+    session,
+    messages: normalizeVisibleChatMessages(await loadChatMessagesAsync(session.id)),
+  })));
+  const groups: CheckPhoneChatPayload["groups"] = groupHistories.flatMap(({ session, messages }) => {
+    if (messages.length === 0) return [];
+    const latest = messages[messages.length - 1];
+    const memberCount = Math.max((session.participantIds?.length ?? 0) + (session.isSpectator ? 0 : 1), 2);
+    return [{
+      id: `real_group_${session.id}`,
+      name: session.groupName?.trim() || "群聊",
+      preview: getCheckPhoneRealChatText(latest),
+      timeLabel: formatChatUiTime(latest.createdAt),
+      muted: session.isMuted === true,
+      memberCountLabel: `${memberCount}`,
+      activityLabel: formatChatUiTime(latest.createdAt),
+      messages: messages.slice(-10).map(msg => {
+        const senderName = msg.role === "user"
+          ? userName
+          : msg.senderCharacterId
+            ? chars.find(item => item.id === msg.senderCharacterId)?.name ?? msg.senderName ?? "成员"
+            : msg.senderName ?? chars.find(item => item.id === characterId)?.name ?? "成员";
+        const outgoing = msg.role === "assistant" && (!msg.senderCharacterId || msg.senderCharacterId === characterId);
+        return {
+          id: msg.id,
+          authorLabel: senderName,
+          text: getCheckPhoneRealChatText(msg),
+          timeLabel: formatChatUiTime(msg.createdAt),
+          direction: outgoing ? "outgoing" as const : "incoming" as const,
+        };
+      }),
+    }];
+  });
+
+  return {
+    headerTitle: "聊天",
+    headerSubtitle: "真实互动与补充内容",
+    conversations,
+    groups,
+    momentsFeed: extractRealMoments(characterId, userName),
     contacts: [],
   };
 }
@@ -5249,7 +5320,7 @@ export async function generateCheckPhoneChat(
   if (!apiConfig) return { payload: null, summary: "", error: "未找到可用的 API 配置", debugRawOutput: "" };
 
   try {
-    const realPayload = buildRealCheckPhoneChatPayload(characterId);
+    const realPayload = await buildRealCheckPhoneChatPayloadAsync(characterId);
     const realSnapshotSummary = formatRealChatSnapshotForPrompt(realPayload);
     const messages = await buildCheckPhoneAppMessages(characterId, "chat", preset, worldBooks, regexes, {
       snapshotSummary: [
@@ -5292,7 +5363,7 @@ export async function generateCheckPhoneChat(
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "生成失败";
-    const realPayload = buildRealCheckPhoneChatPayload(characterId);
+    const realPayload = await buildRealCheckPhoneChatPayloadAsync(characterId);
     return { payload: realPayload, summary: formatSnapshotSummary(realPayload), error: message, debugRawOutput: "" };
   }
 }
