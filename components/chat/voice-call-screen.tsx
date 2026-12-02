@@ -202,6 +202,7 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
     const autoChatBoxRef = useRef<HTMLDivElement | null>(null);
     const subtitleScrollRef = useRef<HTMLDivElement>(null);
     const messagesRef = useRef<ChatMessage[]>([]);
+    const historyReadyRef = useRef<Promise<void>>(Promise.resolve());
     const _initUi = resolveUserIdentity(session.contactId, "chat");
     const userNameRef = useRef<string>(_initUi?.name || "你");
 
@@ -331,7 +332,7 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
 
         const ui = resolveUserIdentity(session.contactId, "chat");
         userNameRef.current = ui?.name || "你";
-        void loadChatMessagesAsync(session.id).then(history => {
+        historyReadyRef.current = loadChatMessagesAsync(session.id).then(history => {
             if (cancelled) return;
             messagesRef.current = history;
             const lastMsg = messagesRef.current[messagesRef.current.length - 1];
@@ -476,6 +477,8 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
     // ── Full conversation turn ──────────────────────
 
     const runConversationTurn = useCallback(async (
+        await historyReadyRef.current;
+        if (stateRef.current === "ENDED") return;
         userText?: string,
         turnOptions?: { ephemeralSystemNote?: string },
     ) => {
