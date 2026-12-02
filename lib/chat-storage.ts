@@ -1621,7 +1621,8 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
     }
 
     _messagesCache.push(newMsg);
-    _sessionNextOrderCache.set(newMsg.sessionId, newMsg.order + 1);
+    const persistedOrder = getStableMessageOrder(newMsg);
+    if (persistedOrder !== null) _sessionNextOrderCache.set(newMsg.sessionId, persistedOrder + 1);
     dbPutMessage(newMsg);
     resolvePendingAvatarRecommendation(newMsg);
 
@@ -1698,7 +1699,10 @@ export function upsertImportedChatMessage(msg: ChatMessage): { message: ChatMess
     };
 
     _messagesCache.push(newMsg);
-    _sessionNextOrderCache.set(newMsg.sessionId, Math.max(_sessionNextOrderCache.get(newMsg.sessionId) || 0, newMsg.order + 1));
+    const importedOrder = getStableMessageOrder(newMsg);
+    if (importedOrder !== null) {
+        _sessionNextOrderCache.set(newMsg.sessionId, Math.max(_sessionNextOrderCache.get(newMsg.sessionId) || 0, importedOrder + 1));
+    }
     dbPutMessage(newMsg);
 
     // 只有真正可能成为「最后一条可见消息」时才做全量预览刷新：
@@ -1767,9 +1771,12 @@ export async function bulkUpsertImportedMessages(
     // concat 而不是 push(...arr)：超大数组（数万条）展开会触发 RangeError。
     _messagesCache = _messagesCache.concat(inserted);
     for (const message of inserted) {
-        _sessionNextOrderCache.set(message.sessionId,
-            Math.max(_sessionNextOrderCache.get(message.sessionId) || 0, message.order + 1),
-        );
+        const messageOrder = getStableMessageOrder(message);
+        if (messageOrder !== null) {
+            _sessionNextOrderCache.set(message.sessionId,
+                Math.max(_sessionNextOrderCache.get(message.sessionId) || 0, messageOrder + 1),
+            );
+        }
     }
     // 可等待、分块、错误上抛的真实落库；失败时调用方能感知并提示用户，
     // 而不是内存里「导入成功」、重启后数据消失。
