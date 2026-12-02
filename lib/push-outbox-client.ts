@@ -7,7 +7,7 @@ import type { RegexConfig } from "./settings-types";
 import { stripHallucinatedTimestamps } from "./llm-provider-adapter";
 import { MacroEngine } from "./macro-engine";
 import { getActiveAppTags } from "./content-tag-utils";
-import { loadChatMessages, loadChatSessions, pushChatMessage, reindexSessionMessageOrdersByTime } from "./chat-storage";
+import { loadChatMessagesAsync, loadChatSessions, pushChatMessage, reindexSessionMessageOrdersByTime } from "./chat-storage";
 import { hasAccountPushSubscription, isShellEnvironment } from "./push-client";
 import { isPersonalPushCloudActive, loadPersonalPushCloudState, personalPushFetch } from "./personal-push-cloud";
 import { removeTimedWakeSchedule } from "./timed-wake-storage";
@@ -121,7 +121,7 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
                             const responseBatchId = typeof bridgeMeta.screenChatResponseBatchId === "string"
                                 ? bridgeMeta.screenChatResponseBatchId
                                 : undefined;
-                            const existing = loadChatMessages(replySessionId);
+                            const existing = await loadChatMessagesAsync(replySessionId);
                             const alreadyImported = Boolean(
                                 responseBatchId && existing.some(message => message.responseBatchId === responseBatchId),
                             );
@@ -202,7 +202,7 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
                     }
 
                     const followUpIndex = typeof meta.followUpIndex === "number" ? meta.followUpIndex : undefined;
-                    const existingMessages = loadChatMessages(sessionId);
+                    const existingMessages = await loadChatMessagesAsync(sessionId);
                     if (followUpIndex && existingMessages.some(m => m.role === "assistant" && m.followUpIndex === followUpIndex)) {
                         clearTimedWakeIfHandled(entry.trigger_key);
                         clearProactiveCallIfHandled(entry.trigger_key);
@@ -258,7 +258,7 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
                     if (meta.proactiveCall === true) {
                         // 服务端已经确定并发起了主动来电；无论用户是否接听，都在聊天里留下一条来电记录。
                         // 锁屏接听路径会先合并 outbox，再打开通话页，因此通话页可识别这条记录并避免重复插入。
-                        const mergedMessages = loadChatMessages(sessionId);
+                        const mergedMessages = await loadChatMessagesAsync(sessionId);
                         const hasRecentCallRecord = mergedMessages.some(message =>
                             message.role === "assistant"
                             && message.content.includes("发起了语音通话")
