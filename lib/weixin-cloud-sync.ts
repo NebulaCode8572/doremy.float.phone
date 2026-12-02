@@ -4,7 +4,7 @@ import {
   CHAT_MESSAGES_DELETED_EVENT,
   CHAT_MESSAGE_PUSHED_EVENT,
   CHAT_RESPONSE_BATCH_REPLACED_EVENT,
-  getLatestCharacterStateValues,
+  getLatestCharacterStateValuesAsync,
   hydrateChatStorage,
   loadChatAppSettings,
   loadChatContacts,
@@ -144,7 +144,7 @@ export type WeixinCloudPromptContext = {
   recentBlocks: RecentBlock[];
   unifiedRecentItems: UnifiedRecentItem[];
   worldBookActivationContext: string;
-  initialStateValues: ReturnType<typeof getLatestCharacterStateValues>;
+  initialStateValues: ReturnType<typeof getLatestCharacterStateValuesAsync>;
   longTermMemories: string;
   coreMemories: string;
   scheduleSummary: string;
@@ -1108,7 +1108,7 @@ async function buildWeixinCloudPromptContext(params: {
     recentBlocks,
     unifiedRecentItems,
     worldBookActivationContext: wbActivationContext,
-    initialStateValues: getLatestCharacterStateValues(params.character.id),
+    initialStateValues: await getLatestCharacterStateValuesAsync(params.character.id),
     longTermMemories: memResults ? formatLongTermMemories(memResults) : "",
     coreMemories: coreResults ? formatCoreMemories(coreResults) : "",
     scheduleSummary: buildCalendarScheduleMarker("character", params.character.id, getWeekStartIso(now)),
@@ -1960,7 +1960,7 @@ async function importCloudAssistantMessage(
     { content: strippedContent, characterId: stored.characterId },
     characterName,
   );
-  const parsed = parseAIResponse(normalizedContent, getLatestCharacterStateValues(stored.characterId));
+  const parsed = parseAIResponse(normalizedContent, await getLatestCharacterStateValuesAsync(stored.characterId));
   // 自定义状态栏渲染戳：不盖的话 custom 模式下 [状态栏] 原文按 markdown 渲染，看着像掉格式
   const statusRegionMode = parsed.statusPanel && isCustomStatusRegionActive(getStatusRegionConfig(session.id))
     ? ("custom" as const)
