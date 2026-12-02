@@ -6,7 +6,7 @@ import {
     dbPutMessage, dbPutMessageAndWait, dbDeleteMessage, dbDeleteMessagesBySession, dbDeleteMessagesByIds,
     dbPutMessages, dbPutSessions, dbPutContacts, dbDeleteSession,
     dbReplaceContacts, dbReplaceSessions, dbBulkPutMessages,
-    dbLoadLatestChatMessagePage, dbLoadOlderChatMessagePage, dbRedirectChatMessages, dbRedirectChatMessages,
+    dbLoadLatestChatMessagePage, dbLoadOlderChatMessagePage, dbRedirectChatMessages, dbLoadLatestCharacterStateMessage,
     type ChatMessagePage, type ChatMessagePageCursor,
 } from "./chat-db";
 import { resolveUserIdentity } from "./settings-storage";
@@ -2668,13 +2668,20 @@ export function replaceGroupResponseRound(
     return newMessages;
 }
 
-/** Scan messages in reverse to find the most recent stateValues. */
+/** Async state lookup for lazy-hydrated sessions. */
+export async function getLatestStateValuesAsync(sessionId: string): Promise<StateValue[]> {
+    const messages = await loadChatMessagesAsync(sessionId);
+    for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].stateValues?.length) return messages[i].stateValues!;
+    }
+    return [];
+}
+
+/** Synchronous compatibility helper; only reflects messages already cached. */
 export function getLatestStateValues(sessionId: string): StateValue[] {
-    const msgs = loadChatMessages(sessionId);
+    const msgs = _messagesCache.filter(message => message.sessionId === sessionId).sort(compareChatMessages);
     for (let i = msgs.length - 1; i >= 0; i--) {
-        if (msgs[i].stateValues && msgs[i].stateValues!.length > 0) {
-            return msgs[i].stateValues!;
-        }
+        if (msgs[i].stateValues?.length) return msgs[i].stateValues!;
     }
     return [];
 }
@@ -2702,23 +2709,33 @@ function isBeforeStateCutoff(
     return msg.id < before.id;
 }
 
-/** Scan all direct and group chat messages for a character's latest stateValues. */
+/** Indexed async lookup across this character's private and group history. */
+export async function getLatestCharacterStateValuesAsync(
+    characterId: string,
+    options?: { before?: Pick<ChatMessage, "createdAt" | "id"> },
+): Promise<StateValue[]> {
+    if (!characterId) return [];
+    await hydrateChatStorage();
+    const privateSessionIds = _sessionsCache
+        .filter(session => !session.isGroup && session.contactId === characterId)
+        .map(session => session.id);
+    const latest = await dbLoadLatestCharacterStateMessage(characterId, privateSessionIds, options?.before);
+    return latest?.stateValues || [];
+}
+
+/** Synchronous compatibility helper for callers that already hold hydrated history. */
 export function getLatestCharacterStateValues(
     characterId: string,
     options?: { before?: Pick<ChatMessage, "createdAt" | "id"> },
 ): StateValue[] {
     if (!characterId) return [];
-    const sessionsById = new Map(loadChatSessions().map(session => [session.id, session]));
-    const candidates = _loadAllMessages()
-        .filter(msg => {
-            if (!isBeforeStateCutoff(msg, options?.before)) return false;
-            return getStateOwnerCharacterId(msg, sessionsById) === characterId;
-        })
-        .sort((a, b) => {
-            const timeDiff = getMessageTimeValue(b) - getMessageTimeValue(a);
-            if (timeDiff !== 0) return timeDiff;
-            return b.id.localeCompare(a.id);
-        });
-
+    const sessionsById = new Map(_sessionsCache.map(session => [session.id, session]));
+    const candidates = _messagesCache.filter(msg =>
+        isBeforeStateCutoff(msg, options?.before) &&
+        getStateOwnerCharacterId(msg, sessionsById) === characterId
+    ).sort((a, b) => {
+        const timeDiff = getMessageTimeValue(b) - getMessageTimeValue(a);
+        return timeDiff !== 0 ? timeDiff : b.id.localeCompare(a.id);
+    });
     return candidates[0]?.stateValues || [];
 }
