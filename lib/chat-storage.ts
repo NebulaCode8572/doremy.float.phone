@@ -1655,6 +1655,7 @@ export function upsertImportedChatMessage(msg: ChatMessage): { message: ChatMess
     };
 
     _messagesCache.push(newMsg);
+    _sessionNextOrderCache.set(newMsg.sessionId, Math.max(_sessionNextOrderCache.get(newMsg.sessionId) || 0, newMsg.order + 1));
     dbPutMessage(newMsg);
 
     // 只有真正可能成为「最后一条可见消息」时才做全量预览刷新：
@@ -1722,6 +1723,11 @@ export async function bulkUpsertImportedMessages(
 
     // concat 而不是 push(...arr)：超大数组（数万条）展开会触发 RangeError。
     _messagesCache = _messagesCache.concat(inserted);
+    for (const message of inserted) {
+        _sessionNextOrderCache.set(message.sessionId,
+            Math.max(_sessionNextOrderCache.get(message.sessionId) || 0, message.order + 1),
+        );
+    }
     // 可等待、分块、错误上抛的真实落库；失败时调用方能感知并提示用户，
     // 而不是内存里「导入成功」、重启后数据消失。
     await dbBulkPutMessages(inserted);
