@@ -128,7 +128,7 @@ import { WidgetRenderer } from "@/components/widgets/widget-renderer";
 import type { DIYWidgetTemplate } from "@/lib/widget-types";
 import { DebugPromptPanel } from "@/components/debug-prompt-panel";
 import { QuickActionFloat } from "@/components/quick-action-float";
-import { CHAT_MESSAGE_PUSHED_EVENT, CHAT_REQUEST_REPLY_EVENT, findChatSessionById, hydrateChatStorage, loadChatSessions, loadChatMessages, pushChatMessage, type ChatMessage, type ChatSession } from "@/lib/chat-storage";
+import { CHAT_MESSAGE_PUSHED_EVENT, CHAT_REQUEST_REPLY_EVENT, findChatSessionById, hydrateChatStorage, loadChatSessions, loadChatMessages, loadChatMessagesAsync, pushChatMessage, type ChatMessage, type ChatSession } from "@/lib/chat-storage";
 import { ensureGlobalBindingDefaults, resolveUserIdentity } from "@/lib/settings-storage";
 import { loadCharacters } from "@/lib/character-storage";
 import { generateChatCompletion, flattenCompletionResult } from "@/lib/chat-engine";
@@ -4551,8 +4551,9 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                         if (sess) {
                           const sid = call.sessionId;
                           kvSet("chat-generating:" + sid, JSON.stringify({ startedAt: Date.now() }));
-                          const msgs = loadChatMessages(sid);
-                          generateChatCompletion(sess, msgs, { appTags: ["chat", "text"] }).then(cr => { const text = flattenCompletionResult(cr);
+                          void loadChatMessagesAsync(sid).then(msgs =>
+                            generateChatCompletion(sess, msgs, { appTags: ["chat", "text"] })
+                          ).then(cr => { const text = flattenCompletionResult(cr);
                             const { parts, stateValues } = parseAIResponse(text, []);
                             for (const p of parts) {
                               if (p.mediaType === "voice_call" || p.mediaType === "video_call") continue;
