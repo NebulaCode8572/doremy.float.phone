@@ -555,7 +555,7 @@ const IDLE_RECONNECT_POLL_INTERVAL_MS = 60_000;
  */
 const ACTIVE_MESSAGE_SERVER_GRACE_MS = 100_000;
 
-function pollIdleReconnect(now: number) {
+async function pollIdleReconnect(now: number) {
     if (now - lastIdleReconnectPollAt < IDLE_RECONNECT_POLL_INTERVAL_MS) return;
     lastIdleReconnectPollAt = now;
 
