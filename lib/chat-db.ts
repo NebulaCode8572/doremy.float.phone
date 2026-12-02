@@ -19,10 +19,141 @@ class ChatDatabase extends Dexie {
             sessions: "id, contactId",
             contacts: "id, characterId",
         });
+        // Compound ordering index enables true per-session message paging.
+        // Existing records are preserved; records without "order" remain readable
+        // through the compatibility fallback in the page-query helpers.
+        this.version(2).stores({
+            messages: "id, sessionId, createdAt, [sessionId+order+id]",
+            sessions: "id, contactId",
+            contacts: "id, characterId",
+        });
     }
 }
 
 export const chatDb = new ChatDatabase();
+
+export type ChatMessagePageCursor = {
+    order?: number;
+    createdAt: string;
+    id: string;
+};
+
+export type ChatMessagePage = {
+    messages: ChatMessage[];
+    hasMore: boolean;
+    /** Cursor for the oldest message in this page. */
+    nextCursor: ChatMessagePageCursor | null;
+};
+
+function compareMessageRows(a: ChatMessage, b: ChatMessage): number {
+    const aHasOrder = typeof a.order === "number" && Number.isFinite(a.order);
+    const bHasOrder = typeof b.order === "number" && Number.isFinite(b.order);
+    if (aHasOrder && bHasOrder && a.order !== b.order) return a.order! - b.order!;
+    const timeDiff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    if (timeDiff !== 0) return timeDiff;
+    if (aHasOrder && !bHasOrder) return -1;
+    if (!aHasOrder && bHasOrder) return 1;
+    return a.id.localeCompare(b.id);
+}
+
+function toPageCursor(message: ChatMessage): ChatMessagePageCursor {
+    return {
+        ...(typeof message.order === "number" && Number.isFinite(message.order) ? { order: message.order } : {}),
+        createdAt: message.createdAt,
+        id: message.id,
+    };
+}
+
+/**
+ * Read the newest messages for one session directly from IndexedDB.
+ * The compound index avoids hydrating or sorting the entire message table.
+ * Legacy rows without an order value use a correctness-first session fallback.
+ */
+export async function dbLoadLatestChatMessagePage(
+    sessionId: string,
+    pageSize: number,
+): Promise<ChatMessagePage> {
+    const limit = Math.max(1, Math.floor(pageSize) || 1);
+    const sessionRows = chatDb.messages.where("sessionId").equals(sessionId);
+    const totalCount = await sessionRows.count();
+    const orderedRows = chatDb.messages
+        .where("[sessionId+order+id]")
+        .between(
+            [sessionId, Dexie.minKey, Dexie.minKey],
+            [sessionId, Dexie.maxKey, Dexie.maxKey],
+        );
+    const orderedCount = await orderedRows.count();
+
+    let descending: ChatMessage[];
+    if (orderedCount !== totalCount) {
+        // Compatibility for older records that predate stable per-session order.
+        const all = (await sessionRows.toArray()).sort(compareMessageRows);
+        descending = all.slice(-(limit + 1)).reverse();
+    } else {
+        descending = await orderedRows.reverse().limit(limit + 1).toArray();
+    }
+
+    const hasMore = descending.length > limit;
+    const pageDescending = descending.slice(0, limit);
+    const messages = pageDescending.reverse();
+    return {
+        messages,
+        hasMore,
+        nextCursor: messages.length > 0 ? toPageCursor(messages[0]) : null,
+    };
+}
+
+/**
+ * Read the page immediately older than the supplied oldest-message cursor.
+ * Results are returned in normal chronological/display order.
+ */
+export async function dbLoadOlderChatMessagePage(
+    sessionId: string,
+    cursor: ChatMessagePageCursor,
+    pageSize: number,
+): Promise<ChatMessagePage> {
+    const limit = Math.max(1, Math.floor(pageSize) || 1);
+    const sessionRows = chatDb.messages.where("sessionId").equals(sessionId);
+    const totalCount = await sessionRows.count();
+    const orderedRows = chatDb.messages
+        .where("[sessionId+order+id]")
+        .between(
+            [sessionId, Dexie.minKey, Dexie.minKey],
+            [sessionId, Dexie.maxKey, Dexie.maxKey],
+        );
+    const orderedCount = await orderedRows.count();
+
+    let descending: ChatMessage[];
+    if (orderedCount !== totalCount || typeof cursor.order !== "number") {
+        // Legacy compatibility: preserve the exact comparator semantics.
+        const all = (await sessionRows.toArray()).sort(compareMessageRows);
+        const cursorMessage = all.find(message => message.id === cursor.id);
+        if (!cursorMessage) {
+            return { messages: [], hasMore: false, nextCursor: null };
+        }
+        const older = all.filter(message => compareMessageRows(message, cursorMessage) < 0);
+        descending = older.slice(-(limit + 1)).reverse();
+    } else {
+        const olderRows = chatDb.messages
+            .where("[sessionId+order+id]")
+            .between(
+                [sessionId, Dexie.minKey, Dexie.minKey],
+                [sessionId, cursor.order, cursor.id],
+                false,
+                false,
+            );
+        descending = await olderRows.reverse().limit(limit + 1).toArray();
+    }
+
+    const hasMore = descending.length > limit;
+    const messages = descending.slice(0, limit).reverse();
+    return {
+        messages,
+        hasMore,
+        nextCursor: messages.length > 0 ? toPageCursor(messages[0]) : null,
+    };
+}
+
 
 // ── Initialization + Migration from localStorage ──
 
