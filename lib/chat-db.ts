@@ -340,8 +340,10 @@ export async function initChatDb(options: { includeMessages?: boolean } = {}): P
             const fallbackMessages: ChatMessage[] = safeParse(window.localStorage.getItem(LS_MESSAGES_KEY));
             const fallbackSessions: ChatSession[] = safeParse(window.localStorage.getItem(LS_SESSIONS_KEY));
             const fallbackContacts: ChatContact[] = safeParse(window.localStorage.getItem(LS_CONTACTS_KEY));
+            // Migration did not complete: retain the legacy messages in memory so
+            // the metadata-only startup path cannot make them disappear from reads.
             return {
-                messages: includeMessages ? fallbackMessages : [],
+                messages: fallbackMessages,
                 sessions: fallbackSessions,
                 contacts: fallbackContacts,
             };
