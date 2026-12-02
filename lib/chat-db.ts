@@ -41,6 +41,7 @@ export type ChatMessagePageCursor = {
 export type ChatMessagePage = {
     messages: ChatMessage[];
     hasMore: boolean;
+    totalCount: number;
     /** Cursor for the oldest message in this page. */
     nextCursor: ChatMessagePageCursor | null;
 };
@@ -99,6 +100,7 @@ export async function dbLoadLatestChatMessagePage(
     return {
         messages,
         hasMore,
+        totalCount,
         nextCursor: messages.length > 0 ? toPageCursor(messages[0]) : null,
     };
 }
@@ -129,7 +131,7 @@ export async function dbLoadOlderChatMessagePage(
         const all = (await sessionRows.toArray()).sort(compareMessageRows);
         const cursorMessage = all.find(message => message.id === cursor.id);
         if (!cursorMessage) {
-            return { messages: [], hasMore: false, nextCursor: null };
+            return { messages: [], hasMore: false, totalCount, nextCursor: null };
         }
         const older = all.filter(message => compareMessageRows(message, cursorMessage) < 0);
         descending = older.slice(-(limit + 1)).reverse();
@@ -152,6 +154,34 @@ export async function dbLoadOlderChatMessagePage(
         hasMore,
         nextCursor: messages.length > 0 ? toPageCursor(messages[0]) : null,
     };
+}
+
+
+/**
+ * Redirect only the affected duplicate-session histories. This avoids scanning the
+ * global messages table when session normalization discovers an old duplicate.
+ */
+export async function dbRedirectChatMessages(redirects: Array<[string, string]>): Promise<number> {
+    let movedCount = 0;
+    for (const [fromSessionId, toSessionId] of redirects) {
+        if (!fromSessionId || !toSessionId || fromSessionId === toSessionId) continue;
+        const [source, target] = await Promise.all([
+            chatDb.messages.where("sessionId").equals(fromSessionId).toArray(),
+            chatDb.messages.where("sessionId").equals(toSessionId).toArray(),
+        ]);
+        if (source.length === 0) continue;
+        const combined = [...target, ...source.map(message => ({ ...message, sessionId: toSessionId }))];
+        combined.sort(compareMessageRows);
+        const normalized = combined.map((message, index) =>
+            message.order === index ? message : { ...message, order: index },
+        );
+        await chatDb.transaction("rw", chatDb.messages, async () => {
+            await chatDb.messages.bulkPut(normalized);
+            await chatDb.messages.where("sessionId").equals(fromSessionId).delete();
+        });
+        movedCount += source.length;
+    }
+    return movedCount;
 }
 
 
