@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatMessagePage, loadOlderChatMessagePage, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, getSystemInstructionDisplayContent, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled, resolveChatBackgroundImage, resolveChatUserAvatar } from "@/lib/chat-storage";
+import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatMessagePage, loadOlderChatMessagePage, loadChatMessagesAsync, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, getSystemInstructionDisplayContent, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled, resolveChatBackgroundImage, resolveChatUserAvatar } from "@/lib/chat-storage";
 import { cleanStreamText, splitStreamPreviewSegments, stripLiteralTexts, stripXmlTagBlocks } from "@/lib/stream-preview";
 import type { StateValue } from "@/lib/chat-storage";
 import type { ChatMessagePageCursor } from "@/lib/chat-db";
@@ -3483,7 +3483,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
     // Helper: trigger one AI reply based on current chat history (for events like call connect/hangup, decline)
     const triggerReply = async () => {
-        const latestMessages = loadChatMessages(session.id);
+        const latestMessages = await loadChatMessagesAsync(session.id);
         applyStoredMessageWindow(latestMessages);
         await runManagedGeneration({ history: latestMessages });
     };
@@ -3718,7 +3718,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         streamAccumRef.current = "";
         setStreamPreview(null);
         try {
-            const latestMessages = loadChatMessages(session.id);
+            const latestMessages = await loadChatMessagesAsync(session.id);
             if (session.isGroup) {
                 const streamedImageReplacementTasks: Promise<unknown>[] = [];
                 // 每轮 LLM 调用的思维链：中间轮挂到该轮首条气泡，最终轮传给 processGroupParts
@@ -4626,14 +4626,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setActiveMessageId(null);
     };
 
-    const handleEditMessageSave = () => {
+    const handleEditMessageSave = async () => {
         if (!editingMessageId || !editingContent.trim()) {
             setEditingMessageId(null);
             setEditingContent("");
             return;
         }
 
-        const originalMessage = messages.find(m => m.id === editingMessageId) || loadChatMessages(session.id).find(m => m.id === editingMessageId);
+        const originalMessage = messages.find(m => m.id === editingMessageId) || (await loadChatMessagesAsync(session.id)).find(m => m.id === editingMessageId);
         const isEditingSystemInstruction = originalMessage ? isSystemInstructionMessage(originalMessage) : false;
         const placement = originalMessage?.role === "user" ? 1 : 2;
         const nextContent = isEditingSystemInstruction
@@ -4740,7 +4740,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setActiveMessageId(null);
     };
 
-    const handleEditResponseSave = () => {
+    const handleEditResponseSave = async () => {
         if (!editingResponseContent.trim()) {
             setEditingResponseBatchId(null);
             setEditingResponseRoundId(null);
@@ -4751,7 +4751,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const editedResponseContent = applyEditTextRegex(editingResponseContent.trim(), 2, false);
 
         if (session.isGroup && editingResponseRoundId) {
-            const storedMessages = loadChatMessages(session.id);
+            const storedMessages = await loadChatMessagesAsync(session.id);
             const roundMessages = storedMessages.filter(msg => msg.responseRoundId === editingResponseRoundId);
             if (roundMessages.length === 0) {
                 showChatToast("没有找到这轮群聊回复");
@@ -4884,7 +4884,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             return;
         }
 
-        const storedMessages = loadChatMessages(session.id);
+        const storedMessages = await loadChatMessagesAsync(session.id);
         const batchMessages = storedMessages.filter(msg => msg.responseBatchId === editingResponseBatchId);
         if (batchMessages.length === 0) {
             showChatToast("没有找到这次回复的原始内容");
@@ -5034,14 +5034,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }
     };
 
-    const handleDeleteMessage = (msgId: string) => {
+    const handleDeleteMessage = async (msgId: string) => {
         if (isTransientMessage(msgId)) {
             removeTransientMessage(msgId);
             setActiveMessageId(null);
             return;
         }
         setActiveMessageId(null);
-        const targetMsg = loadChatMessages(session.id).find(m => m.id === msgId);
+        const targetMsg = (await loadChatMessagesAsync(session.id)).find(m => m.id === msgId);
         if (!targetMsg) return;
         void deleteWeixinCloudBeforeLocal([targetMsg], () => {
             deleteChatMessage(msgId);
@@ -5049,7 +5049,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         });
     };
 
-    const handleDeleteMessagesFrom = (msgId: string) => {
+    const handleDeleteMessagesFrom = async (msgId: string) => {
         if (isTransientMessage(msgId)) {
             setTransientMessages(prev => {
                 const idx = prev.findIndex(m => m.id === msgId);
@@ -5110,9 +5110,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
      * 标记存在消息自身的 mediaData 上（不另开一张表）：删掉这条消息标记自然消失，
      * 导出备份也会跟着走，不需要额外的清理逻辑。
      */
-    const toggleCallEndMarker = useCallback((msg: ChatMessage | RenderChatMessage) => {
+    const toggleCallEndMarker = useCallback(async (msg: ChatMessage | RenderChatMessage) => {
         const id = getStoredActionMessageId(msg);
-        const target = loadChatMessages(session.id).find(m => m.id === id);
+        const target = (await loadChatMessagesAsync(session.id)).find(m => m.id === id);
         if (!target) return;
         const nextData = { ...(target.mediaData || {}) };
         const marking = nextData.callEndMarker !== true;
@@ -5130,7 +5130,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
      * 或从未写入），只靠留痕永远找不到起点、整段折不起来。手动标一条作为开头，
      * 配合结尾标记就能把任意一段手工圈成通话。
      */
-    const toggleCallStartMarker = useCallback((msg: ChatMessage | RenderChatMessage) => {
+    const toggleCallStartMarker = useCallback(async (msg: ChatMessage | RenderChatMessage) => {
         const id = getStoredActionMessageId(msg);
         const target = loadChatMessages(session.id).find(m => m.id === id);
         if (!target) return;
