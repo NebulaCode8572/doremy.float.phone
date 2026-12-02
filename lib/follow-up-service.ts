@@ -214,7 +214,7 @@ export async function requestBackgroundChatReply(
 
     backgroundReplyFiringSet.add(sessionId);
     try {
-        const latestMessages = loadChatMessages(session.id);
+        const latestMessages = await loadChatMessagesAsync(session.id);
         backgroundGeneratingSessions.add(session.id);
         window.dispatchEvent(new CustomEvent("followup-started", { detail: { sessionId: session.id } }));
         const rounds = await generateBackgroundCompletionRounds(
@@ -441,7 +441,7 @@ async function fireFollowUp(sched: { sessionId: string; count: number; delaySec?
         const session = sessions.find(s => s.id === sched.sessionId);
         if (!session) return;
 
-        const latestMessages = loadChatMessages(session.id);
+        const latestMessages = await loadChatMessagesAsync(session.id);
 
         const count = sched.count + 1;
 
@@ -565,7 +565,7 @@ function pollIdleReconnect(now: number) {
         // 追问链正在管这个会话时不叠加打扰
         if (loadAllFollowUpSchedules().some(sched => sched.sessionId === rule.sessionId)) continue;
 
-        const messages = loadChatMessages(rule.sessionId);
+        const messages = await loadChatMessagesAsync(rule.sessionId);
         const lastUser = [...messages].reverse().find(m => m.role === "user");
         if (!lastUser) continue;
         const lastUserAt = new Date(lastUser.createdAt).getTime();
@@ -606,24 +606,24 @@ async function awaitServerGenerated(
     assistantBefore: number,
     graceMs: number,
 ): Promise<boolean> {
-    const countAssistant = () => loadChatMessages(sessionId).filter(m => m.role === "assistant").length;
-    const newestUserAt = () => {
-        const newest = [...loadChatMessages(sessionId)].reverse().find(m => m.role === "user");
+    const countAssistant = async () => (await loadChatMessagesAsync(sessionId)).filter(m => m.role === "assistant").length;
+    const newestUserAt = async () => {
+        const newest = [...await loadChatMessagesAsync(sessionId)].reverse().find(m => m.role === "user");
         return newest ? Date.parse(newest.createdAt) : 0;
     };
-    if (countAssistant() > assistantBefore) return true;
+    if (await countAssistant() > assistantBefore) return true;
     const serverWillRun = await hasAccountPushSubscription().catch(() => false);
     if (!serverWillRun) return false;
-    const userAtStart = newestUserAt();
+    const userAtStart = await newestUserAt();
     const deadline = Date.now() + graceMs;
     while (Date.now() < deadline) {
         await bgDelay(5_000);
         if (isBackgroundGenerationCancelled(sessionId)) return false;
-        if (newestUserAt() > userAtStart) return false;
+        if (await newestUserAt() > userAtStart) return false;
         await import("./push-outbox-client")
             .then(m => m.consumeServerOutbox({ force: true }))
             .catch(() => undefined);
-        if (countAssistant() > assistantBefore) return true;
+        if (await countAssistant() > assistantBefore) return true;
     }
     return false;
 }
@@ -637,7 +637,7 @@ async function fireIdleReconnect(rule: IdleReconnectRule, lastUserAt: number) {
         // 先让服务端跑，别和它抢：它已经生成并推送过这一轮就不必再本地跑第二遍，
         // 否则通知栏（服务端那次输出）和聊天里（本地这次输出）会是两套不同的内容。
         // 连发次数与重挂都已由 consumeServerOutbox 处理，这里不必再动。
-        const assistantBefore = loadChatMessages(session.id).filter(m => m.role === "assistant").length;
+        const assistantBefore = (await loadChatMessagesAsync(session.id)).filter(m => m.role === "assistant").length;
         if (await awaitServerGenerated(session.id, assistantBefore, ACTIVE_MESSAGE_SERVER_GRACE_MS)) {
             window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
             return;
@@ -647,7 +647,7 @@ async function fireIdleReconnect(rule: IdleReconnectRule, lastUserAt: number) {
         // 先撤销服务端同规则排队任务；生成成功后才记连发次数。
         void cancelBailoutPrefix(`idle:${rule.id}:`);
 
-        const latestMessages = loadChatMessages(session.id);
+        const latestMessages = await loadChatMessagesAsync(session.id);
         const elapsedMinutes = Math.max(1, Math.round((Date.now() - lastUserAt) / 60000));
 
         backgroundGeneratingSessions.add(session.id);
@@ -705,16 +705,16 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
         const session = sessions.find(s => s.id === sched.sessionId);
         if (!session || session.contactId !== sched.characterId) return;
 
-        const latestMessages = loadChatMessages(session.id);
+        const latestMessages = await loadChatMessagesAsync(session.id);
         const elapsedMinutes = resolveTimedWakeElapsedMinutes(sched, latestMessages, Date.now());
 
         // 同冷场重连：服务端常常先于本地生成，先把它那轮并进来，避免通知与聊天
         // 各是两次不同的模型输出。
-        const assistantBeforeWake = loadChatMessages(session.id).filter(m => m.role === "assistant").length;
+        const assistantBeforeWake = (await loadChatMessagesAsync(session.id)).filter(m => m.role === "assistant").length;
         await import("./push-outbox-client")
             .then(m => m.consumeServerOutbox({ force: true }))
             .catch(() => undefined);
-        if (loadChatMessages(session.id).filter(m => m.role === "assistant").length > assistantBeforeWake) {
+        if ((await loadChatMessagesAsync(session.id)).filter(m => m.role === "assistant").length > assistantBeforeWake) {
             window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
             return;
         }
@@ -784,7 +784,7 @@ async function fireMenstrualPeriodCare(input: {
         if (!session || session.isGroup || session.contactId !== input.characterId) return;
         if (hasMenstrualPeriodCareTriggered(input.characterId, input.event.cycleKey)) return;
 
-        const latestMessages = loadChatMessages(session.id);
+        const latestMessages = await loadChatMessagesAsync(session.id);
 
         console.log("[PeriodCare] Dispatching followup-started for session:", session.id);
         backgroundGeneratingSessions.add(session.id);
