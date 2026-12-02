@@ -108,6 +108,7 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
     const autoChatNotifyRef = useRef<{ userSpoke: () => void; assistantSpoke: (produced: boolean) => void } | null>(null);
     const subtitleScrollRef = useRef<HTMLDivElement>(null);
     const messagesRef = useRef<ChatMessage[]>([]);
+    const historyReadyRef = useRef<Promise<void>>(Promise.resolve());
     const userNameRef = useRef<string>("你");
     const userAvatarRef = useRef<string | null>(null);
 
@@ -193,7 +194,7 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
         const ui = resolveUserIdentity(undefined, "group_chat");
         userNameRef.current = ui?.name || "你";
         userAvatarRef.current = resolveChatUserAvatar(session, ui?.avatarUrl) || null;
-        void loadChatMessagesAsync(session.id).then(history => {
+        historyReadyRef.current = loadChatMessagesAsync(session.id).then(history => {
             if (cancelled) return;
             messagesRef.current = history;
             const lastMsg = messagesRef.current[messagesRef.current.length - 1];
@@ -242,6 +243,8 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
 
     // ── Conversation turn ────────────────────────────
     const runConversationTurn = useCallback(async (userText?: string) => {
+        await historyReadyRef.current;
+        if (stateRef.current === "ENDED") return;
         if (userText) {
             // 用户开口：自动搭话重新计数（上限按「你开口后」重新算）
             autoChatNotifyRef.current?.userSpoke();
