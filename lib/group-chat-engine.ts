@@ -1,7 +1,7 @@
 // lib/group-chat-engine.ts
 // Group chat engine: single API call for all characters.
 
-import { ChatSession, ChatMessage, loadChatAppSettings, createResponseBatchId, createResponseRoundId, createToolExecutionId, loadChatSessions, getLatestCharacterStateValues, isSessionStreamingEnabled, resolveVisionImagePromptLimit, updateChatMessage } from "./chat-storage";
+import { ChatSession, ChatMessage, loadChatAppSettings, createResponseBatchId, createResponseRoundId, createToolExecutionId, loadChatSessions, getLatestCharacterStateValuesAsync, isSessionStreamingEnabled, resolveVisionImagePromptLimit, updateChatMessage } from "./chat-storage";
 import { getStickerDescriptionCacheKey, saveCachedStickerDescription, extractStickerDescriptionMarkers } from "./sticker-description-cache";
 import { extractTextToolDirectiveText } from "./text-tool-protocol";
 import type { ApiConfig, PresetConfig, RegexConfig } from "./settings-types";
@@ -368,7 +368,7 @@ async function buildGroupChatPromptMessages(
             currentSchedule,
             coreMemories,
             longTermMemories,
-            currentStateValues: getLatestCharacterStateValues(charId),
+            currentStateValues: await getLatestCharacterStateValuesAsync(charId),
         };
     });
 
