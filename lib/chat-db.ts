@@ -64,6 +64,19 @@ function compareMessageRows(a: ChatMessage, b: ChatMessage): number {
     return a.id.localeCompare(b.id);
 }
 
+/** One-time backfill for legacy rows missing the compound pagination order key. */
+async function loadAndBackfillSessionOrder(sessionId: string): Promise<ChatMessage[]> {
+    const rows = await chatDb.messages.where("sessionId").equals(sessionId).toArray();
+    rows.sort(compareMessageRows);
+    const normalized = rows.map((message, index) =>
+        message.order === index ? message : { ...message, order: index },
+    );
+    if (normalized.some((message, index) => message !== rows[index])) {
+        await chatDb.messages.bulkPut(normalized);
+    }
+    return normalized;
+}
+
 function toPageCursor(message: ChatMessage): ChatMessagePageCursor {
     return {
         ...(typeof message.order === "number" && Number.isFinite(message.order) ? { order: message.order } : {}),
@@ -95,7 +108,7 @@ export async function dbLoadLatestChatMessagePage(
     let descending: ChatMessage[];
     if (orderedCount !== totalCount) {
         // Compatibility for older records that predate stable per-session order.
-        const all = (await sessionRows.toArray()).sort(compareMessageRows);
+        const all = await loadAndBackfillSessionOrder(sessionId);
         descending = all.slice(-(limit + 1)).reverse();
     } else {
         descending = await orderedRows.reverse().limit(limit + 1).toArray();
@@ -135,7 +148,7 @@ export async function dbLoadOlderChatMessagePage(
     let descending: ChatMessage[];
     if (orderedCount !== totalCount || typeof cursor.order !== "number") {
         // Legacy compatibility: preserve the exact comparator semantics.
-        const all = (await sessionRows.toArray()).sort(compareMessageRows);
+        const all = await loadAndBackfillSessionOrder(sessionId);
         const cursorMessage = all.find(message => message.id === cursor.id);
         if (!cursorMessage) {
             return { messages: [], hasMore: false, totalCount, nextCursor: null };
