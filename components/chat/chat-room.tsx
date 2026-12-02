@@ -2419,7 +2419,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     };
 
     const handleGroupPaymentRequestAction = async (action: "accept" | "decline", claimerName: string, ownerName?: string) => {
-        const freshMessages = loadChatMessages(session.id);
+        const freshMessages = await loadChatMessagesAsync(session.id);
         const targetMsg = [...freshMessages].reverse().find(m => {
             if (m.mediaType !== "payment_request" || m.mediaData?.status !== "pending") return false;
             if (!ownerName) return true;
@@ -4021,7 +4021,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     void triggerAIResponse();
                 } else {
                     // If user sent more messages while AI was generating, show the generate button again
-                    const latestMsgs = loadChatMessages(session.id);
+                    const latestMsgs = await loadChatMessagesAsync(session.id);
                     const last = latestMsgs[latestMsgs.length - 1];
                     if (last && last.role === "user") {
                         setPendingGenerate(true);
@@ -5742,9 +5742,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setShowConfirmMultiDelete(true);
     }, [multiDeleteTargetIds.length]);
 
-    const handleMultiDeleteConfirmed = () => {
+    const handleMultiDeleteConfirmed = async () => {
         const targetIds = new Set(multiDeleteTargetIds);
-        const targetMessages = loadChatMessages(session.id).filter(msg => targetIds.has(msg.id));
+        const targetMessages = (await loadChatMessagesAsync(session.id)).filter(msg => targetIds.has(msg.id));
         setShowConfirmMultiDelete(false);
         void deleteWeixinCloudBeforeLocal(targetMessages, () => {
             const deletedCount = deleteChatMessagesByIds(session.id, multiDeleteTargetIds);
@@ -5756,8 +5756,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
     /* Settings panel is rendered as an overlay (not early return) to preserve chat scroll position */
 
-    const jumpToStoredMessage = useCallback((messageId: string) => {
-        const allMsgs = loadChatMessages(session.id);
+    const jumpToStoredMessage = useCallback(async (messageId: string) => {
+        const allMsgs = await loadChatMessagesAsync(session.id);
         const targetIndex = allMsgs.findIndex(msg => msg.id === messageId);
         if (targetIndex < 0) return;
 
