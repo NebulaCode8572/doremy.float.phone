@@ -29,8 +29,8 @@ class ChatDatabase extends Dexie {
         });
         // Character state lookup can now find the newest state-bearing message
         // without hydrating every conversation into memory.
-        this.version(3).stores({
-            messages: "id, sessionId, createdAt, senderCharacterId, [sessionId+order+createdAt+id], [senderCharacterId+order+createdAt+id]",
+        this.version(4).stores({
+            messages: "id, sessionId, createdAt, senderCharacterId, [sessionId+order+createdAt+id], [senderCharacterId+createdAt+id]",
             sessions: "id, contactId",
             contacts: "id, characterId",
         });
@@ -221,18 +221,23 @@ export async function dbLoadLatestCharacterStateMessage(
     const authoredRows = chatDb.messages.where("senderCharacterId").equals(characterId);
     const authoredCount = await authoredRows.count();
     if (authoredCount > 0) {
-        const orderedAuthored = chatDb.messages
-            .where("[senderCharacterId+order+createdAt+id]")
+        // order is local to each conversation, so cross-session author history
+        // must be ordered by absolute timestamp rather than per-session order.
+        const authoredByTime = chatDb.messages
+            .where("[senderCharacterId+createdAt+id]")
             .between(
-                [characterId, Dexie.minKey, Dexie.minKey, Dexie.minKey],
-                [characterId, Dexie.maxKey, Dexie.maxKey, Dexie.maxKey],
+                [characterId, Dexie.minKey, Dexie.minKey],
+                [characterId, Dexie.maxKey, Dexie.maxKey],
             );
-        if (await orderedAuthored.count() === authoredCount) {
-            const latest = await orderedAuthored.reverse().filter(isEligible).first();
+        if (await authoredByTime.count() === authoredCount) {
+            const latest = await authoredByTime.reverse().filter(isEligible).first();
             if (latest) candidates.push(latest);
         } else {
             const legacy = await authoredRows.toArray();
-            legacy.sort(compareMessageRows);
+            legacy.sort((a, b) => {
+                const timeDiff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+                return timeDiff !== 0 ? timeDiff : a.id.localeCompare(b.id);
+            });
             const latest = legacy.reverse().find(isEligible);
             if (latest) candidates.push(latest);
         }
