@@ -1268,7 +1268,8 @@ export function hydrateChatStorage(): Promise<void> {
                 const rows = data.messages.filter(message => message.sessionId === session.id);
                 if (rows.length > 0) {
                     _fullyLoadedSessionIds.add(session.id);
-                    const latest = [...rows].sort(compareChatMessages).at(-1);
+                    const sortedRows = [...rows].sort(compareChatMessages);
+                    const latest = sortedRows[sortedRows.length - 1];
                     _sessionNextOrderCache.set(session.id,
                         latest && typeof latest.order === "number" && Number.isFinite(latest.order)
                             ? latest.order + 1
