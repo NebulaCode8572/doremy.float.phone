@@ -10,7 +10,7 @@
 //  - URL 加 ?plugin-safe-mode=1 手动进入安全模式（逃生舱）
 
 import { kvGet, kvSet, kvRemove, hydrateKvDb } from "./kv-db";
-import { hydrateChatStorage, loadChatMessages, loadChatSessions, loadChatContacts, pushChatMessage, updateChatMessage, type ChatMessage } from "./chat-storage";
+import { hydrateChatStorage, loadChatMessages, loadChatMessagesAsync, loadChatSessions, loadChatContacts, pushChatMessage, updateChatMessage, type ChatMessage } from "./chat-storage";
 import { isMediaStoreRef, loadMediaBlob } from "./media-cache-storage";
 import { loadCharacters } from "./character-storage";
 import { loadApiConfigs, loadBindingConfig } from "./settings-storage";
@@ -341,6 +341,7 @@ class ChatPluginRuntime {
             data: {
                 messages: {
                     list: (sessionId) => loadChatMessages(sessionId),
+                    listAll: (sessionId) => loadChatMessagesAsync(sessionId),
                     push: (input) => pushChatMessage(input as Parameters<typeof pushChatMessage>[0]),
                     update: (id, patch) => {
                         updateChatMessage(id, patch as Partial<Pick<ChatMessage, "content" | "mediaType" | "mediaUrl" | "mediaData">>);
