@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatSession } from "./chat-storage";
+import type { ChatMessage, ChatSession, StateValue } from "./chat-storage";
 import {
   createOrGetSession,
   CHAT_MESSAGES_DELETED_EVENT,
@@ -144,7 +144,7 @@ export type WeixinCloudPromptContext = {
   recentBlocks: RecentBlock[];
   unifiedRecentItems: UnifiedRecentItem[];
   worldBookActivationContext: string;
-  initialStateValues: ReturnType<typeof getLatestCharacterStateValuesAsync>;
+  initialStateValues: StateValue[];
   longTermMemories: string;
   coreMemories: string;
   scheduleSummary: string;
