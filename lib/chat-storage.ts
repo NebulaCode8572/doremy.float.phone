@@ -125,7 +125,7 @@ export type ChatMessage = {
         | "meeting_invite"
         | "accept_red_packet" | "decline_red_packet" | "accept_transfer" | "decline_transfer"
         | "payment_request" | "accept_payment_request" | "decline_payment_request"
-        | "music" | "music_share" | "music_notify" | "music_not_found"
+        | "music" | "music_share" | "music_notify" | "music_not_found" | "listening_invite"
         | "xiaohongshu_note_share"
         | "gift"
         | "contact_card"
@@ -148,7 +148,9 @@ export type ChatMessage = {
      */
     origin?: "chat" | "reading_discuss" | "custom_app" | "custom_app_background" | "story_floating_phone" | "call";
     mediaUrl?: string;
+    listeningContext?: import("./music-listening").MusicListeningContext | null;
     mediaData?: {
+        listeningInvite?: { roomId: string; title?: string; artist?: string; coverUrl?: string; initiator?: "user" | "character"; response?: "accepted" | "declined" };
         amount?: number;          // 红包/转账金额
         count?: number;           // 红包个数
         label?: string;           // 红包留言/转账备注/照片描述/位置名/表情名

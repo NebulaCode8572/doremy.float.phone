@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMusicControlsOptional } from "@/lib/music-context";
+import { useListeningPresence, ListeningPlanets } from "./listening-presence";
 
 const DRAG_START_THRESHOLD = 6;
 const SWIPE_DISMISS_EDGE_X = 4;
@@ -13,6 +14,9 @@ const SWIPE_VELOCITY_RECENT_MS = 180;
 
 export default function MusicFloat({ hidden }: { hidden?: boolean }) {
     const player = useMusicControlsOptional();
+    const presence = useListeningPresence();
+    const [dismissedListeningId, setDismissedListeningId] = useState<string | null>(null);
+    const showListening = presence.room?.status === "joined" && presence.room.id !== dismissedListeningId;
     const floatRef = useRef<HTMLDivElement>(null);
     const [pos, setPos] = useState({ x: 310, y: 680 });
     const dragRef = useRef<{
@@ -58,12 +62,13 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
         if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
         setDismissing(true);
         dismissTimerRef.current = setTimeout(() => {
+            if (presence.room?.status === "joined") setDismissedListeningId(presence.room.id);
             player.dismissFloat();
             setDismissing(false);
             setExpanded(false);
             dismissTimerRef.current = null;
         }, 250);
-    }, [player]);
+    }, [player, presence.room]);
 
     useEffect(() => () => {
         if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
@@ -170,6 +175,7 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
         <div
             ref={floatRef}
             className="music-float"
+            {...(showListening ? { "data-together": "" } : {})}
             {...(expanded ? { "data-expanded": "" } : {})}
             {...(dismissing ? { "data-dismissing": "" } : {})}
             style={{ left: pos.x, top: pos.y }}
@@ -179,6 +185,7 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
             onPointerCancel={handlePointerCancel}
         >
             <div className="music-float-inner">
+                <ListeningPlanets presence={presence} playing={player.isPlaying} />
                 {/* Cover art */}
                 <div className="music-float-cover-wrap" {...(player.isPlaying ? { "data-playing": "" } : {})}>
                     <div className="music-float-vinyl-groove music-float-vinyl-groove-1" />
@@ -200,6 +207,7 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
                 <div className="music-float-info">
                     <div className="music-float-title">{track.title}</div>
                     <div className="music-float-artist">{track.artist}</div>
+                    {showListening && <div className="music-float-together">一起听中</div>}
                 </div>
 
                 {/* Compact Controls */}

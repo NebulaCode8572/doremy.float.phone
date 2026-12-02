@@ -43,6 +43,9 @@ import type { CustomAppPromptProfile } from "./custom-app-types";
 import { isNeteaseConfigured } from "./music-service";
 import { buildCalendarScheduleMarker, getCurrentCalendarScheduleForPrompt } from "./calendar-storage";
 import { getWeekStartIso } from "./calendar-utils";
+import { groupListeningRoomPrompt, CHARACTER_LISTENING_INVITE_PROTOCOL } from "./listen-together";
+import { listeningCapabilityPrompt } from "./listening-capability";
+import { pendingListeningInvite, listeningInviteFirstInstruction, createListeningInviteStreamObserver } from "./listening-invite-fast";
 import {
     resolveBinding,
     loadBindingConfig,
@@ -304,8 +307,11 @@ async function buildGroupChatPromptMessages(
     const apiConfigs = loadApiConfigs();
     const boundConfigId = options?.apiConfigId || activeSlot.apiConfigId;
     if (!boundConfigId) throw new ChatEngineError("No API Configuration bound for group chat.");
-    const config = apiConfigs.find(c => c.id === boundConfigId);
-    if (!config) throw new ChatEngineError("API Configuration not found for group chat.");
+    const boundConfig = apiConfigs.find(c => c.id === boundConfigId);
+    if (!boundConfig) throw new ChatEngineError("API Configuration not found for group chat.");
+    const fastInvite = !options?.promptProfile && (!options?.appTags || options.appTags.includes("group_chat")) && !options?.appTags?.includes("offline")
+        ? pendingListeningInvite(session, history) : null;
+    const config = fastInvite ? { ...boundConfig, enableImageRecognition: false } : boundConfig;
 
     const presets = loadPresets();
     let preset = activeSlot.presetId ? presets.find(p => p.id === activeSlot.presetId) || null : null;
@@ -385,7 +391,7 @@ async function buildGroupChatPromptMessages(
     );
     const groupPromptTimestampOptions = getPromptTimestampOptionsForTimeContext(groupTimeContext);
 
-    const enabledTools = options?.disableTools ? [] : getEnabledTools("group_chat");
+    const enabledTools = options?.disableTools || fastInvite ? [] : getEnabledTools("group_chat");
     const usesNativeActions = Boolean(nativeToolProtocolForConfig(config) && enabledTools.length > 0);
     const annotatedHistory = annotateGroupHistory(history, participantIds, userName);
     const {
@@ -506,7 +512,14 @@ async function buildGroupChatPromptMessages(
         });
     }
     appendEmptyGenerateGuardMessage(llmMessages, config, history);
-
+    if (activeAppTags.includes("group_chat") && !isOfflineMode && !promptProfile && !session.isSpectator) {
+        const listening = groupListeningRoomPrompt(session.id, members.map(member => member.character.id));
+        const capability = listeningCapabilityPrompt(enabledTools, usesNativeActions, true, llmMessages, { sessionId: session.id, characterIds: members.map(member => member.character.id) });
+        llmMessages.push({ role: "system", content: CHARACTER_LISTENING_INVITE_PROTOCOL
+            + "群聊邀请与回应须在自己的[角色名]:发言段内；每人只能决定自己的加入/退出，不能替他人或用户同意。"
+            + (listening ? "\n" + listening : "") + (capability ? "\n" + capability : "") });
+    }
+    if (fastInvite) llmMessages.push({ role: "system", content: listeningInviteFirstInstruction(fastInvite) });
     return { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags: activeAppTags };
 }
 
@@ -800,12 +813,24 @@ export async function generateGroupChatCompletion(
     callbacks?: ChatCompletionCallbacks,
     options?: GroupChatPromptBuildOptions & { signal?: AbortSignal; skipMemorySummarization?: boolean },
 ): Promise<{ characterId: string; characterName: string; responseText: string }[]> {
+    const inviteStartedAt = Date.now();
+    const invitation = !options?.promptProfile && !options?.appTags?.includes("offline")
+        && (!options?.appTags || options.appTags.includes("group_chat")) ? pendingListeningInvite(session, history) : null;
+    if (invitation) session = { ...session, streamOnline: true };
     const { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags } = await buildGroupChatPromptMessages(session, history, {
         appTags: options?.appTags,
         disableTools: options?.disableTools,
         promptProfile: options?.promptProfile,
         apiConfigId: options?.apiConfigId,
     });
+    if (invitation) {
+        const observer = createListeningInviteStreamObserver(invitation, { signal: options?.signal, names: nameToId, thinkingTags: [preset?.online_thinking_tag || "thinking"], startedAt: inviteStartedAt });
+        const original = callbacks;
+        callbacks = { ...original, onStreamDelta: delta => {
+            observer.push(delta);
+            return original?.onStreamDelta?.(delta);
+        } };
+    }
     const chars = loadCharacters();
     const participantIds = session.participantIds || [];
 

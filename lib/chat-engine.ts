@@ -1,6 +1,9 @@
 // lib/chat-engine.ts
 
 import { createSseJsonParser } from "./sse-json";
+import { listeningCapabilityPrompt } from "./listening-capability";
+import { listeningRoomPrompt, CHARACTER_LISTENING_INVITE_PROTOCOL } from "./listen-together";
+import { pendingListeningInvite, listeningInviteFirstInstruction, createListeningInviteStreamObserver } from "./listening-invite-fast";
 import { maybeAppendShortcutCapability, maybeAppendPerceptionStatus } from "./offline-shortcut-capability";
 import { maybeBuildStatusInjection } from "./perception/describe";
 import { loadCharacters } from "./character-storage";
@@ -1923,8 +1926,11 @@ export async function buildChatPromptMessages(
     }
 
     const apiConfigs = loadApiConfigs();
-    const config = apiConfigs.find(c => c.id === activeSlot.apiConfigId);
-    if (!config) throw new ChatEngineError(`API Configuration not found for ${character.name}.`);
+    const boundConfig = apiConfigs.find(c => c.id === activeSlot.apiConfigId);
+    if (!boundConfig) throw new ChatEngineError(`API Configuration not found for ${character.name}.`);
+    const fastInvite = resolvedAppId === "chat" && !options?.appTags?.includes("offline") && !options?.promptProfile
+        ? pendingListeningInvite(session, history) : null;
+    const config = fastInvite ? { ...boundConfig, enableImageRecognition: false } : boundConfig;
 
     const presets = loadPresets();
     let preset = activeSlot.presetId ? presets.find(p => p.id === activeSlot.presetId) || null : null;
@@ -2000,11 +2006,12 @@ export async function buildChatPromptMessages(
             prompt_order: [...(preset.prompt_order ?? []).filter(item => item.identifier !== "memo_behavior"), { identifier: "memo_behavior", enabled: true }],
         };
     }
-    const toolsAllowed = options?.toolsAllowed !== false && !isOfflineMode;
+    const toolsAllowed = options?.toolsAllowed !== false && !isOfflineMode && !fastInvite;
     const enabledTools = toolsAllowed ? getEnabledTools(resolvedAppId) : [];
     const hasLifeTools = enabledTools.some(tool => tool.source === "life");
+    const hasListeningTools = enabledTools.some(tool => tool.source === "internal" && tool.sourceId.startsWith("listening_shared_"));
     const toolsEnabled = enabledTools.length > 0
-        && (options?.forceEnableTools === true || hasLifeTools || memoPromptEnabled || presetIncludesToolsMacro(preset, resolvedAppId, effectiveAppTags));
+        && (options?.forceEnableTools === true || hasLifeTools || hasListeningTools || memoPromptEnabled || presetIncludesToolsMacro(preset, resolvedAppId, effectiveAppTags));
     const usesNativeActions = Boolean(toolsEnabled && nativeToolProtocolForConfig(config));
     const { recentBlocks, truncatedHistory, wbActivationContext, unifiedRecentItems } = prepareShortTermContext(character.id, resolvedAppId, {
         history: historyForPrompt,
@@ -2207,6 +2214,14 @@ export async function buildChatPromptMessages(
         llmMessages.push({ role: "system", content: ephemeralSystemNote });
     }
 
+    if (resolvedAppId === "chat" && !isOfflineMode) {
+        const listeningPrompt = listeningCapabilityPrompt(enabledTools, usesNativeActions, false, llmMessages, { sessionId: session.id, characterIds: [character.id] });
+        if (listeningPrompt) llmMessages.push({ role: "system", content: listeningPrompt, _debugMeta: { marker: "listening_capability" } });
+        if (effectiveAppTags.includes("text")) llmMessages.push({ role: "system", content: CHARACTER_LISTENING_INVITE_PROTOCOL, _debugMeta: { marker: "character_listening_invite" } });
+        const together = listeningRoomPrompt(character.id, session.id);
+        if (together) llmMessages.push({ role: "system", content: together, _debugMeta: { marker: "listen_together" } });
+    }
+    if (fastInvite) llmMessages.push({ role: "system", content: listeningInviteFirstInstruction(fastInvite) });
     return { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled };
 }
 
@@ -2772,7 +2787,19 @@ async function generateChatCompletionCore(
     callbacks: ChatCompletionCallbacks | undefined,
     bailoutRef: ReplyBailoutRef,
 ): Promise<ChatCompletionResult> {
+    const inviteStartedAt = Date.now();
+    const invitation = !options?.appTags?.includes("offline") && !options?.promptProfile && (!options?.appId || options.appId === "chat")
+        ? pendingListeningInvite(session, history) : null;
+    if (invitation) session = { ...session, streamOnline: true };
     const { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled } = await buildChatPromptMessages(session, history, options);
+    if (invitation) {
+        const observer = createListeningInviteStreamObserver(invitation, { signal: options?.signal, thinkingTags: [preset?.online_thinking_tag || "thinking"], startedAt: inviteStartedAt });
+        const original = callbacks;
+        callbacks = { ...original, onStreamDelta: delta => {
+            observer.push(delta);
+            return original?.onStreamDelta?.(delta);
+        } };
+    }
     await routeChatImagesThroughGlobalVision(llmMessages, options?.signal);
     const requestAppTags = mergeAppTags(options?.appTags, options?.promptProfile?.appTags, options?.appId ?? "chat");
 

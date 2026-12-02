@@ -19,6 +19,7 @@ import {
     BUILTIN_PHONE_WORKFLOWS,
 } from "./builtin-phone-workflows";
 import { MacroEngine, postProcessTrim } from "./macro-engine";
+import { LISTENING_TOOL_DEFINITIONS } from "./listening-tool-definitions";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 
 const REST_TOOLS_KEY = "ai_phone_rest_tools_v1";
@@ -362,6 +363,9 @@ export type EnabledTool = {
 
 export function getEnabledTools(appId?: string): EnabledTool[] {
     const tools: EnabledTool[] = [];
+    if (appId === "chat" || appId === "group_chat") {
+        tools.push(...LISTENING_TOOL_DEFINITIONS.map(tool => ({ ...tool, source: "internal" as const, sourceId: "listening_shared_" + tool.name })));
+    }
 
     const restTools = loadRestTools();
     const restPackages = loadRestToolPackages();

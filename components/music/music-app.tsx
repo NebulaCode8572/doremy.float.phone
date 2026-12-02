@@ -26,7 +26,7 @@ import {
 } from "@/lib/music-service";
 import { clearMusicCloudSyncData } from "@/lib/chat-engine";
 import MusicCommentsPage from "./music-comments";
-import MusicTogetherHome from "./music-together-home";
+import ListeningLibrary from "./listening-library";
 import {
     loadMusicBg, saveMusicBg, clearMusicBg, fileToCompressedDataUrl, appBgStyle,
     MUSIC_BG_EVENT, type MusicBgConfig, type MusicPlayerBgMode,
@@ -316,14 +316,8 @@ export default function MusicApp({ onClose }: Props) {
                 </div>
             </div>
 
-            {/* Together listening home */}
-            {tab === "together" && (
-                <MusicTogetherHome
-                    currentTrack={player.currentTrack}
-                    onOpenPlayer={player.openFullPlayer}
-                    onExplore={() => setTab(hasNetease ? "recommend" : "local")}
-                />
-            )}
+            {/* Complete shared-listening experience */}
+            {tab === "together" && <ListeningLibrary />}
 
             {/* Tab content */}
             {tab === "recommend" && hasNetease && (dailyView ? (

@@ -13,6 +13,7 @@ import { formatDwellingContext } from "./dwelling-engine";
 import { matchesActiveTags } from "./content-tag-utils";
 import { formatXiaohongshuShareForPrompt } from "./chat-share";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
+import { musicListeningHistoryText, MUSIC_LISTENING_INSTRUCTION } from "./music-listening";
 import { formatPromptTimestamp, getPromptTimestampOptionsForTimeContext, resolvePromptTimeAware, type PromptTimestampOptions } from "./prompt-time";
 import { formatCharacterRelationsForPrompt } from "./character-world-storage";
 import { buildCharacterTimeContext, buildGroupTimeContext, type CharacterTimeContext } from "./character-time";
@@ -564,6 +565,7 @@ function pushChronologicalShortTermBlocks(params: {
             }
         }
 
+        body = musicListeningHistoryText(msg, body);
         if (!body.trim() && !imageUrl) return;
 
         const isAssistantImage = imageUrl && msg.role === "assistant" && msg.mediaType === "media_file";
@@ -1032,7 +1034,8 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                 body = body.trim() ? `${body}\n${rejectedMark}` : rejectedMark;
             }
 
-            if (!body.trim() && !imageUrl) return;
+            body = musicListeningHistoryText(msg, body);
+        if (!body.trim() && !imageUrl) return;
             const isAssistantImage = imageUrl && msg.role === "assistant" && msg.mediaType === "media_file";
             const text = isAssistantImage
                 ? formatAssistantImageHistoryText(msg, body, Boolean(showTs), ts)
@@ -1159,6 +1162,9 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
         }
     }
 
+    if (history.some(message => message.mediaType === "music_share" || message.mediaType === "music")) {
+        finalPayload.push({ role: "system", content: MUSIC_LISTENING_INSTRUCTION });
+    }
     return finalPayload;
 }
 
@@ -2332,6 +2338,9 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
         }
     }
 
+    if (input.history.some(message => message.mediaType === "music_share" || message.mediaType === "music")) {
+        finalPayload.push({ role: "system", content: MUSIC_LISTENING_INSTRUCTION });
+    }
     return finalPayload;
 }
 
