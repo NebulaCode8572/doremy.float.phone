@@ -5059,7 +5059,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             return;
         }
         setActiveMessageId(null);
-        const storedMessages = loadChatMessages(session.id);
+        const storedMessages = await loadChatMessagesAsync(session.id);
         const targetMsg = storedMessages.find(m => m.id === msgId);
         if (!targetMsg) return;
         const targetMessages = storedMessages.filter(m => (
@@ -5132,7 +5132,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
      */
     const toggleCallStartMarker = useCallback(async (msg: ChatMessage | RenderChatMessage) => {
         const id = getStoredActionMessageId(msg);
-        const target = loadChatMessages(session.id).find(m => m.id === id);
+        const target = (await loadChatMessagesAsync(session.id)).find(m => m.id === id);
         if (!target) return;
         const nextData = { ...(target.mediaData || {}) };
         const marking = nextData.callStartMarker !== true;
