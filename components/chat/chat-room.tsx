@@ -2378,7 +2378,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
     // 转账：按 ownerName 匹配发送人，且验证 claimerName === recipientName
     const handleGroupTransferAction = async (action: "accept" | "decline", claimerName: string, ownerName?: string) => {
-        const freshMessages = loadChatMessages(session.id);
+        const freshMessages = await loadChatMessagesAsync(session.id);
         const targetMsg = [...freshMessages].reverse().find(m => {
             if (m.mediaType !== "transfer" || m.mediaData?.status !== "pending") return false;
             if (!ownerName) return true;
