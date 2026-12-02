@@ -1,9 +1,10 @@
 "use client";
 
 import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, getSystemInstructionDisplayContent, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled, resolveChatBackgroundImage, resolveChatUserAvatar } from "@/lib/chat-storage";
+import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatMessagePage, loadOlderChatMessagePage, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, getSystemInstructionDisplayContent, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled, resolveChatBackgroundImage, resolveChatUserAvatar } from "@/lib/chat-storage";
 import { cleanStreamText, splitStreamPreviewSegments, stripLiteralTexts, stripXmlTagBlocks } from "@/lib/stream-preview";
 import type { StateValue } from "@/lib/chat-storage";
+import type { ChatMessagePageCursor } from "@/lib/chat-db";
 import { parseStateValues, mergeStateValues } from "@/lib/state-value-parser";
 import { parseAIResponse, type ParsedMessagePart } from "@/lib/rich-message-parser";
 import { isKnownStickerLabel } from "@/lib/sticker-data";
@@ -1414,6 +1415,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const mountedRef = useRef(true);
     const isGeneratingRef = useRef(false);
     const visibleMessagesRef = useRef<ChatMessage[]>([]);
+    const messagePageCursorRef = useRef<ChatMessagePageCursor | null>(null);
     const hasMoreRef = useRef(false);
     const offlineGenerationInputRef = useRef("");
     useEffect(() => () => { mountedRef.current = false; }, []);
@@ -1815,6 +1817,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     );
 
     useEffect(() => {
+        let cancelled = false;
         setUserIdentity(resolveUserIdentity(session.contactId, "chat"));
         setTransientMessages([]);
         setOfflineMode(kvGet(CHAT_OFFLINE_MODE_PREFIX + session.id) === "1");
@@ -1830,69 +1833,74 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setEditingOfflineTarget(null);
         setEditingOfflineContent("");
         setOfflineTurns(loadChatOfflineTurns(session.id));
+        messagePageCursorRef.current = null;
+        hasMoreRef.current = false;
+        setHasMore(false);
+        setMessages([]);
+        visibleMessagesRef.current = [];
 
-        // Prewarm sticker cache for all relevant characters, then load messages
-        const allMsgs = loadChatMessages(session.id);
-        const msgs = allMsgs.length > INITIAL_LOAD ? allMsgs.slice(-INITIAL_LOAD) : allMsgs;
-        const nextHasMore = allMsgs.length > INITIAL_LOAD;
-        hasMoreRef.current = nextHasMore;
-        setHasMore(nextHasMore);
-        const charIds = session.isGroup && session.participantIds
-            ? session.participantIds
-            : [session.contactId];
-        Promise.all(charIds.map(id => prewarmStickerCache(id))).then(() => {
+        // Load only the newest page from IndexedDB; older pages are fetched on scroll.
+        void (async () => {
+            const page = await loadChatMessagePage(session.id, INITIAL_LOAD);
+            if (cancelled) return;
+            const msgs = page.messages;
+            messagePageCursorRef.current = page.nextCursor;
+            hasMoreRef.current = page.hasMore;
+            setHasMore(page.hasMore);
+
+            const charIds = session.isGroup && session.participantIds
+                ? session.participantIds
+                : [session.contactId];
+            await Promise.all(charIds.map(id => prewarmStickerCache(id)));
+            if (cancelled) return;
             setStickerReady(true);
             needsInitialScrollRef.current = true;
             prevMsgCountRef.current = 0;
             visibleMessagesRef.current = msgs;
             setMessages(msgs);
+
+            // If a background generation is still in progress, show loading indicator.
+            if (hasActiveGenerationLock(session.id)) {
+                isGeneratingRef.current = true;
+                setIsGenerating(true);
+            } else {
+                isGeneratingRef.current = false;
+                setIsGenerating(false);
+            }
+
+            const freshSession = loadChatSessions().find(s => s.id === session.id);
+            const alreadyReplied = freshSession?.autoReplied;
+            if (session.isGroup && !alreadyReplied && msgs.length === 1 && msgs[0].role === "system") {
+                const sessions2 = loadChatSessions();
+                const sessIdx2 = sessions2.findIndex(s => s.id === session.id);
+                if (sessIdx2 !== -1) {
+                    sessions2[sessIdx2].autoReplied = true;
+                    saveChatSessions(sessions2);
+                }
+                void runManagedGeneration({ history: msgs });
+            } else if (!session.isGroup && !alreadyReplied &&
+                msgs.length === 2 &&
+                msgs[0].role === "system" && msgs[0].content.includes("已添加了") &&
+                msgs[1].role === "user") {
+                const sessions = loadChatSessions();
+                const sessIdx = sessions.findIndex(s => s.id === session.id);
+                if (sessIdx !== -1) {
+                    sessions[sessIdx].autoReplied = true;
+                    saveChatSessions(sessions);
+                }
+                void runManagedGeneration({ history: msgs, onDecline: triggerReply });
+            }
+
+            const pendingKey = PENDING_REPLY_PREFIX + session.id;
+            if (kvGet(pendingKey)) {
+                kvRemove(pendingKey);
+                void runManagedGeneration({ history: msgs, onDecline: triggerReply });
+            }
+        })().catch(err => {
+            if (!cancelled) console.error("[ChatRoom] Failed to load initial message page:", err);
         });
 
-        // If a background generation is still in progress, show loading indicator.
-        // Old or expired locks are cleared so the room cannot stay frozen forever.
-        if (hasActiveGenerationLock(session.id)) {
-            isGeneratingRef.current = true;
-            setIsGenerating(true);
-        } else {
-            isGeneratingRef.current = false;
-            setIsGenerating(false);
-        }
-
-        // Auto-reply logic for newly added friends with a greeting
-        const freshSession = loadChatSessions().find(s => s.id === session.id);
-        const alreadyReplied = freshSession?.autoReplied;
-
-        if (session.isGroup && !alreadyReplied && msgs.length === 1 && msgs[0].role === "system") {
-            // Group chat initial greeting: single API call for all members
-            const sessions2 = loadChatSessions();
-            const sessIdx2 = sessions2.findIndex(s => s.id === session.id);
-            if (sessIdx2 !== -1) {
-                sessions2[sessIdx2].autoReplied = true;
-                saveChatSessions(sessions2);
-            }
-
-            void runManagedGeneration({ history: msgs });
-        } else if (!session.isGroup && !alreadyReplied &&
-            msgs.length === 2 &&
-            msgs[0].role === "system" && msgs[0].content.includes("已添加了") &&
-            msgs[1].role === "user") {
-
-            const sessions = loadChatSessions();
-            const sessIdx = sessions.findIndex(s => s.id === session.id);
-            if (sessIdx !== -1) {
-                sessions[sessIdx].autoReplied = true;
-                saveChatSessions(sessions);
-            }
-
-            void runManagedGeneration({ history: msgs, onDecline: triggerReply });
-        }
-
-        // Friend request accepted: trigger AI reply (localStorage flag set by handleAcceptFriendRequest)
-        const pendingKey = PENDING_REPLY_PREFIX + session.id;
-        if (kvGet(pendingKey)) {
-            kvRemove(pendingKey);
-            void runManagedGeneration({ history: msgs, onDecline: triggerReply });
-        }
+        return () => { cancelled = true; };
     }, [session.id]);
 
     const needsInitialScrollRef = useRef(true);
@@ -2012,8 +2020,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }, 3000);
     }, [restoreScrollAnchor, stopLoadMoreAnchorTracking]);
 
-    const loadMore = useCallback(() => {
-        if (!hasMore || loadingMoreRef.current) return;
+    const loadMore = useCallback(async () => {
+        const cursor = messagePageCursorRef.current;
+        if (!hasMore || loadingMoreRef.current || !cursor) return;
         stopLoadMoreAnchorTracking();
         loadingMoreRef.current = true;
         initialScrollVersionRef.current += 1;
@@ -2025,24 +2034,28 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 scrollTop: el.scrollTop,
             };
         }
-        const allMsgs = loadChatMessages(session.id);
-        const currentCount = messages.length;
-        const nextCount = Math.min(currentCount + LOAD_MORE_COUNT, allMsgs.length);
-        if (nextCount <= currentCount) {
-            hasMoreRef.current = false;
-            setHasMore(false);
-            stopLoadMoreAnchorTracking();
+        try {
+            const page = await loadOlderChatMessagePage(session.id, cursor, LOAD_MORE_COUNT);
+            if (page.messages.length === 0) {
+                hasMoreRef.current = false;
+                setHasMore(false);
+                loadMoreScrollRestoreRef.current = null;
+                stopLoadMoreAnchorTracking();
+                return;
+            }
+            messagePageCursorRef.current = page.nextCursor;
+            const nextMessages = [...page.messages, ...visibleMessagesRef.current];
+            visibleMessagesRef.current = nextMessages;
+            hasMoreRef.current = page.hasMore;
+            setHasMore(page.hasMore);
+            setMessages(nextMessages);
+        } catch (err) {
+            console.error("[ChatRoom] Failed to load older message page:", err);
             loadMoreScrollRestoreRef.current = null;
+        } finally {
             loadingMoreRef.current = false;
-            return;
         }
-        const nextMessages = allMsgs.slice(-nextCount);
-        const nextHasMore = nextCount < allMsgs.length;
-        visibleMessagesRef.current = nextMessages;
-        hasMoreRef.current = nextHasMore;
-        setHasMore(nextHasMore);
-        setMessages(nextMessages);
-    }, [captureScrollAnchor, hasMore, messages.length, session.id, stopLoadMoreAnchorTracking]);
+    }, [captureScrollAnchor, hasMore, session.id, stopLoadMoreAnchorTracking]);
     // useLayoutEffect: runs synchronously after DOM mutation, before browser paint
     // Prevents flash of wrong scroll position, works reliably under transform: scale()
     const displayMessages = useMemo(() => {
