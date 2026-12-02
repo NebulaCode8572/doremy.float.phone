@@ -10,7 +10,7 @@ import {
     clearChatSessionToolHistory,
     saveChatSessions,
     loadChatSessions,
-    loadChatMessages,
+    loadChatMessagesAsync,
     loadChatContacts,
     getChatMessagePreview,
     pushChatMessage,
@@ -475,8 +475,10 @@ export function ChatSettingsPanel({
     const ownAvatarInputRef = useRef<HTMLInputElement | null>(null);
     const characterAvatarInputRef = useRef<HTMLInputElement | null>(null);
 
-    const loadSearchHistoryWindow = (count = CHAT_INITIAL_VISIBLE_MESSAGE_COUNT) => {
-        const visibleMessages = loadChatMessages(session.id).filter(isSearchVisibleMessage);
+    const loadSearchHistoryWindow = async (count = CHAT_INITIAL_VISIBLE_MESSAGE_COUNT) => {
+        const runId = searchRunRef.current;
+        const visibleMessages = (await loadChatMessagesAsync(session.id)).filter(isSearchVisibleMessage);
+        if (runId !== searchRunRef.current) return;
         const nextCount = Math.min(Math.max(count, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT), visibleMessages.length);
         setSearchHistoryMessages(visibleMessages.slice(-nextCount).reverse());
         setSearchHasMore(nextCount < visibleMessages.length);
@@ -488,7 +490,7 @@ export function ChatSettingsPanel({
         setSubmittedSearchQuery("");
         setSearchResults([]);
         setIsSearching(false);
-        loadSearchHistoryWindow();
+        void loadSearchHistoryWindow();
         setShowSearch(true);
     };
 
@@ -503,8 +505,10 @@ export function ChatSettingsPanel({
         setIsSearching(false);
     };
 
-    const loadMoreSearchHistory = () => {
-        const visibleMessages = loadChatMessages(session.id).filter(isSearchVisibleMessage);
+    const loadMoreSearchHistory = async () => {
+        const runId = searchRunRef.current;
+        const visibleMessages = (await loadChatMessagesAsync(session.id)).filter(isSearchVisibleMessage);
+        if (runId !== searchRunRef.current) return;
         const nextCount = Math.min(searchHistoryMessages.length + CHAT_LOAD_MORE_MESSAGE_COUNT, visibleMessages.length);
         setSearchHistoryMessages(visibleMessages.slice(-nextCount).reverse());
         setSearchHasMore(nextCount < visibleMessages.length);
@@ -519,7 +523,7 @@ export function ChatSettingsPanel({
         if (!rawQuery) {
             setSearchResults([]);
             setIsSearching(false);
-            loadSearchHistoryWindow();
+            void loadSearchHistoryWindow();
             return;
         }
 
@@ -530,7 +534,8 @@ export function ChatSettingsPanel({
 
         window.setTimeout(() => {
             if (searchRunRef.current !== runId) return;
-            const msgs = loadChatMessages(session.id);
+            void loadChatMessagesAsync(session.id).then(msgs => {
+            if (searchRunRef.current !== runId) return;
             let index = msgs.length - 1;
 
             const scanChunk = () => {
@@ -554,6 +559,11 @@ export function ChatSettingsPanel({
             };
 
             scanChunk();
+            }).catch(error => {
+                if (searchRunRef.current !== runId) return;
+                setIsSearching(false);
+                console.warn("[ChatSearch] history load failed:", error);
+            });
         }, 0);
     };
 
@@ -574,7 +584,7 @@ export function ChatSettingsPanel({
             const blob = await createChatRecordExport(session, characterName);
             const safeName = characterName.replace(/[\\/:*?"<>|]+/g, "-").slice(0, 40) || "聊天";
             await downloadFile(blob, `Float-${safeName}-聊天记录.json`);
-            setChatTransferStatus({ success: true, message: `已导出 ${loadChatMessages(session.id).length} 条消息。` });
+            setChatTransferStatus({ success: true, message: `已导出 ${(await loadChatMessagesAsync(session.id)).length} 条消息。` });
         } catch (error) {
             setChatTransferStatus({ success: false, message: error instanceof Error ? error.message : "导出失败" });
         } finally {
@@ -770,7 +780,7 @@ export function ChatSettingsPanel({
             const preset = (slot.presetId ? presets.find(item => item.id === slot.presetId) : null)
                 ?? presets.find(item => item.builtIn)
                 ?? null;
-            const recentMessages = loadChatMessages(session.id)
+            const recentMessages = (await loadChatMessagesAsync(session.id))
                 .filter(msg => !msg.isRetracted && (msg.role === "user" || msg.role === "assistant"))
                 .slice(-30);
             const historyMessages: Parameters<typeof sendLLMRequest>[2] = recentMessages.map(msg => ({
