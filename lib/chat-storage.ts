@@ -1466,7 +1466,7 @@ export async function loadChatMessagePage(
 ): Promise<ChatMessagePage> {
     await hydrateChatStorage();
     const page = await dbLoadLatestChatMessagePage(sessionId, pageSize);
-    mergeSessionMessageCache(sessionId, page.messages, true);
+    mergeSessionMessageCache(sessionId, page.messages, !_fullyLoadedSessionIds.has(sessionId));
     const latest = page.messages[page.messages.length - 1];
     if (latest) {
         _sessionNextOrderCache.set(sessionId,
