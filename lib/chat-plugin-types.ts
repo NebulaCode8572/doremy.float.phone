@@ -228,7 +228,10 @@ export type ChatPluginContext = {
 
     data: {
         messages: {
+            /** Synchronous cache snapshot (may contain only the visible/latest page). */
             list(sessionId: string): ChatMessage[];
+            /** Complete persisted conversation history; use for export/analysis that needs older messages. */
+            listAll(sessionId: string): Promise<ChatMessage[]>;
             push(input: { sessionId: string; role: "user" | "assistant" | "system"; content: string;[k: string]: unknown }): ChatMessage;
             update(id: string, patch: Partial<ChatMessage>): void;
             /**
