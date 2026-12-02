@@ -9,7 +9,7 @@ import { BAILOUT_CANCEL_EVENT, type BailoutCancelDetail } from "./bailout-cancel
 import { buildChatPromptMessages } from "./chat-engine";
 import { isCallActiveForSession } from "./call-session-store";
 import { buildProviderRequest, toLlmRequestMessages, type LlmRequestPayload } from "./llm-provider-adapter";
-import { loadChatMessages, loadChatSessions, loadFollowUpSchedule, type ChatMessage, type ChatSession } from "./chat-storage";
+import { loadChatMessagesAsync, loadChatSessions, loadFollowUpSchedule, type ChatMessage, type ChatSession } from "./chat-storage";
 import { hasAccountPushSubscription, isShellEnvironment, isWithinPushQuietHours, loadPushQuietHours, peekAccountPushSubscribed } from "./push-client";
 import { isPersonalPushCloudActive, pushJobsFetch } from "./personal-push-cloud";
 import {
@@ -314,7 +314,7 @@ export async function armFollowUpBailout(
         // 你的文字回复，会按沉默判成「对方没回」，到点生成一条主动消息弹通知——
         // 人明明在电话里聊着（用户实报）。通话本身就是最强的「在场」信号。
         if (isCallActiveForSession(sessionId)) return;
-        const latestMessages = loadChatMessages(sessionId);
+        const latestMessages = await loadChatMessagesAsync(sessionId);
         const count = prevCount + 1;
         const messagesWithHint = buildFollowUpSilenceMessages(session, latestMessages, fireAt);
 
@@ -488,7 +488,7 @@ export async function armIdleReconnectBailout(rule: IdleReconnectRule): Promise<
         // 正在通话中：不挂冷场重连。通话期间系统看不到文字回复，会误判成用户
         // 沉默了、按规则发来主动消息，只在通知里冒出来（用户实报）。
         if (isCallActiveForSession(session.id)) return { ok: false, reason: "会话正在通话中" };
-        const history = loadChatMessages(session.id);
+        const history = await loadChatMessagesAsync(session.id);
         const lastUser = [...history].reverse().find(m => m.role === "user");
         if (!lastUser) return { ok: false, reason: "这个会话还没有你的消息，无法计算沉默时间" };
         const lastUserAt = new Date(lastUser.createdAt).getTime();
@@ -579,7 +579,7 @@ export async function armTimedWakeBailout(schedule: TimedWakeSchedule): Promise<
         if (isWithinPushQuietHours(schedule.fireAt)) return { ok: false, reason: "触发时间落在推送安静时段内" };
         const session = loadChatSessions().find(s => s.id === schedule.sessionId);
         if (!session || session.isGroup || session.contactId !== schedule.characterId) return { ok: false, reason: "找不到对应的单聊会话" };
-        const history = loadChatMessages(session.id);
+        const history = await loadChatMessagesAsync(session.id);
         const elapsedMinutes = resolveTimedWakeElapsedMinutes(schedule, history);
 
         const wakeTag = schedule.source === "user" ? "user_timed_wake" : "timed_wake";
@@ -633,7 +633,7 @@ export async function armProactiveCallBailout(schedule: ProactiveCallSchedule): 
             return { ok: false, reason: "找不到对应的单聊会话" };
         }
 
-        const history = loadChatMessages(session.id);
+        const history = await loadChatMessagesAsync(session.id);
         const { llmMessages, character, config, preset, regexes, userIdentity } = await buildChatPromptMessages(
             session,
             history,
@@ -685,7 +685,7 @@ export async function armDailyAlarmBailout(
         if (!session || session.isGroup || session.contactId !== config.characterId) {
             return { ok: false, reason: "找不到每日闹钟对应的单聊会话" };
         }
-        const history = loadChatMessages(session.id);
+        const history = await loadChatMessagesAsync(session.id);
         const { llmMessages, character, config: providerConfig, preset, regexes, userIdentity } =
             await buildChatPromptMessages(session, history, { appTags: ["chat", "text", "daily_alarm"] });
         llmMessages.push({
@@ -755,7 +755,7 @@ export async function armPeriodCareBailouts(): Promise<void> {
                 seen.add(session.contactId);
                 if (hasMenstrualPeriodCareTriggered(session.contactId, event.cycleKey)) continue;
                 const characterName = loadCharacters().find(c => c.id === session.contactId)?.name ?? "小手机";
-                const history = loadChatMessages(session.id);
+                const history = await loadChatMessagesAsync(session.id);
                 const { llmMessages, config: apiConfig, preset, regexes, userIdentity } = await buildChatPromptMessages(
                     session,
                     history,
