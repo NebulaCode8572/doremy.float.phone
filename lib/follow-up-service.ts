@@ -15,7 +15,7 @@ import {
     updateMessageMediaStatus,
     updateMessageMediaData,
     createResponseBatchId,
-    getLatestCharacterStateValues,
+    getLatestCharacterStateValuesAsync,
 } from "./chat-storage";
 import type { ChatMessage, StateValue } from "./chat-storage";
 import { generateChatCompletion, flattenCompletionResult } from "./chat-engine";
@@ -977,7 +977,7 @@ export async function parseAndSaveResponse(
     void contextMessages;
     const sessions = loadChatSessions();
     const sess = sessions.find(s => s.id === sessionId);
-    const previousState = sess && !sess.isGroup ? getLatestCharacterStateValues(sess.contactId) : [];
+    const previousState = sess && !sess.isGroup ? await getLatestCharacterStateValuesAsync(sess.contactId) : [];
 
     const { parts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(rawText, previousState);
 
