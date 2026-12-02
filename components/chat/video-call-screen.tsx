@@ -130,6 +130,7 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
     const interimTextRef = useRef<string>("");
     const sttWarningShownRef = useRef(false);
     const messagesRef = useRef<ChatMessage[]>([]);
+    const historyReadyRef = useRef<Promise<void>>(Promise.resolve());
     const cameraStreamRef = useRef<MediaStream | null>(null);
     const cameraEnabledRef = useRef<boolean>(false);
     const videoElRef = useRef<HTMLVideoElement | null>(null);
@@ -358,7 +359,7 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
         userNameRef.current = ui?.name || "你";
         userAvatarRef.current = resolveChatUserAvatar(session, ui?.avatarUrl) || null;
 
-        void loadChatMessagesAsync(session.id).then(history => {
+        historyReadyRef.current = loadChatMessagesAsync(session.id).then(history => {
             if (cancelled) return;
             messagesRef.current = history;
             const lastMsg = messagesRef.current[messagesRef.current.length - 1];
@@ -474,6 +475,8 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
     // ── Full conversation turn ──────────────────────
 
     const runConversationTurn = useCallback(async (userText?: string) => {
+        await historyReadyRef.current;
+        if (stateRef.current === "ENDED") return;
         if (userText) {
             // 用户开口：自动搭话重新计数（上限按「你开口后」重新算）
             autoChatNotifyRef.current?.userSpoke();
