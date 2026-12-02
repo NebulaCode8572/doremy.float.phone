@@ -2317,9 +2317,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         return Math.round(Math.min(share, remaining - 0.01 * (leftCount - 1)) * 100) / 100;
     };
 
-    const handleGroupRedPacketAction = (action: "accept" | "decline", claimerName: string, ownerName?: string) => {
+    const handleGroupRedPacketAction = async (action: "accept" | "decline", claimerName: string, ownerName?: string) => {
         // 从 localStorage 读最新数据，避免 processGroupParts 循环中多人领取时闭包过期
-        const freshMessages = loadChatMessages(session.id);
+        const freshMessages = await loadChatMessagesAsync(session.id);
         const targetMsg = [...freshMessages].reverse().find(m => {
             if (m.mediaType !== "red_packet") return false;
             if (m.mediaData?.status !== "pending" && m.mediaData?.status !== "opened") return false;
@@ -2377,7 +2377,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     };
 
     // 转账：按 ownerName 匹配发送人，且验证 claimerName === recipientName
-    const handleGroupTransferAction = (action: "accept" | "decline", claimerName: string, ownerName?: string) => {
+    const handleGroupTransferAction = async (action: "accept" | "decline", claimerName: string, ownerName?: string) => {
         const freshMessages = loadChatMessages(session.id);
         const targetMsg = [...freshMessages].reverse().find(m => {
             if (m.mediaType !== "transfer" || m.mediaData?.status !== "pending") return false;
@@ -2418,7 +2418,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setMessages(prev => [...prev, sysMsg]);
     };
 
-    const handleGroupPaymentRequestAction = (action: "accept" | "decline", claimerName: string, ownerName?: string) => {
+    const handleGroupPaymentRequestAction = async (action: "accept" | "decline", claimerName: string, ownerName?: string) => {
         const freshMessages = loadChatMessages(session.id);
         const targetMsg = [...freshMessages].reverse().find(m => {
             if (m.mediaType !== "payment_request" || m.mediaData?.status !== "pending") return false;
@@ -2549,42 +2549,42 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     throwIfGenerationStopped(guard);
                     const claimer = part.mediaData?.claimer || r.characterName;
                     const owner = part.mediaData?.owner;
-                    handleGroupRedPacketAction("accept", claimer, owner);
+                    await handleGroupRedPacketAction("accept", claimer, owner);
                     continue;
                 }
                 if (part.mediaType === "decline_red_packet") {
                     throwIfGenerationStopped(guard);
                     const claimer = part.mediaData?.claimer || r.characterName;
                     const owner = part.mediaData?.owner;
-                    handleGroupRedPacketAction("decline", claimer, owner);
+                    await handleGroupRedPacketAction("decline", claimer, owner);
                     continue;
                 }
                 if (part.mediaType === "accept_transfer") {
                     throwIfGenerationStopped(guard);
                     const claimer = part.mediaData?.claimer || r.characterName;
                     const owner = part.mediaData?.owner;
-                    handleGroupTransferAction("accept", claimer, owner);
+                    await handleGroupTransferAction("accept", claimer, owner);
                     continue;
                 }
                 if (part.mediaType === "decline_transfer") {
                     throwIfGenerationStopped(guard);
                     const claimer = part.mediaData?.claimer || r.characterName;
                     const owner = part.mediaData?.owner;
-                    handleGroupTransferAction("decline", claimer, owner);
+                    await handleGroupTransferAction("decline", claimer, owner);
                     continue;
                 }
                 if (part.mediaType === "accept_payment_request") {
                     throwIfGenerationStopped(guard);
                     const claimer = part.mediaData?.claimer || r.characterName;
                     const owner = part.mediaData?.owner;
-                    handleGroupPaymentRequestAction("accept", claimer, owner);
+                    await handleGroupPaymentRequestAction("accept", claimer, owner);
                     continue;
                 }
                 if (part.mediaType === "decline_payment_request") {
                     throwIfGenerationStopped(guard);
                     const claimer = part.mediaData?.claimer || r.characterName;
                     const owner = part.mediaData?.owner;
-                    handleGroupPaymentRequestAction("decline", claimer, owner);
+                    await handleGroupPaymentRequestAction("decline", claimer, owner);
                     continue;
                 }
                 if (part.mediaType === "group_admin_notice") {
