@@ -477,11 +477,11 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
     // ── Full conversation turn ──────────────────────
 
     const runConversationTurn = useCallback(async (
-        await historyReadyRef.current;
-        if (stateRef.current === "ENDED") return;
         userText?: string,
         turnOptions?: { ephemeralSystemNote?: string },
     ) => {
+        await historyReadyRef.current;
+        if (stateRef.current === "ENDED") return;
         // 用户开口：自动搭话重新计数（上限按「你开口后」重新算）
         if (userText) {
             autoTurnsRef.current = 0;
