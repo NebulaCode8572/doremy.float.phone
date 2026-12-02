@@ -8,7 +8,7 @@ import {
   hydrateChatStorage,
   loadChatAppSettings,
   loadChatContacts,
-  loadChatMessages,
+  loadChatMessagesAsync,
   loadChatSessions,
   resolveVisionImagePromptLimit,
   reindexSessionMessageOrdersByTime,
@@ -625,7 +625,7 @@ export async function buildWeixinCloudRuntimeSnapshot(
 
   const session = createOrGetSession(character.id);
   const messageLimit = Math.max(10, Math.min(300, Math.floor(options?.messageLimit ?? DEFAULT_MESSAGE_LIMIT)));
-  const messages = loadChatMessages(session.id, messageLimit).map(cloneMessageForCloud);
+  const messages = (await loadChatMessagesAsync(session.id)).slice(-messageLimit).map(cloneMessageForCloud);
 
   const bindings = loadBindingConfig();
   const bindingSlot = resolveBinding(bindings, character.id, "chat");
@@ -1300,7 +1300,7 @@ export async function pullWeixinCloudMessagesFromCloud(
     // 消息一多单轮就要几十秒，新消息自然「等好久才拉回来」。
     const seenSession = createOrGetSession(target.characterId);
     const seenExternalIds = new Set<string>();
-    for (const message of loadChatMessages(seenSession.id)) {
+    for (const message of await loadChatMessagesAsync(seenSession.id)) {
       const sync = message.cloudSync;
       if (sync?.source === "weixin-cloud" && sync.botId === target.botId && sync.externalId) {
         seenExternalIds.add(sanitizePathPart(sync.externalId));
@@ -1803,15 +1803,15 @@ async function importCloudStoredMessage(
   if (!isCloudStoredMessage(stored)) return { inserted: false, sessionId: "" };
   if (isLocalUploadedCloudMessage(stored)) return { inserted: false, sessionId: "" };
   const session = createOrGetSession(stored.characterId);
-  if (stored.localMessageId && loadChatMessages(session.id).some(message => message.id === stored.localMessageId)) {
+  if (stored.localMessageId && (await loadChatMessagesAsync(session.id)).some(message => message.id === stored.localMessageId)) {
     return { inserted: false, sessionId: session.id };
   }
-  const createdAt = resolveCloudImportedMessageCreatedAt(stored, session);
+  const createdAt = await resolveCloudImportedMessageCreatedAt(stored, session);
   if (stored.role === "assistant" && stored.direction === "outbound") {
-    return importCloudAssistantMessage(stored, session, createdAt);
+    return await importCloudAssistantMessage(stored, session, createdAt);
   }
   const id = cloudMessageId(stored);
-  if (loadChatMessages(session.id).some(message => message.id === id)) {
+  if ((await loadChatMessagesAsync(session.id)).some(message => message.id === id)) {
     return { inserted: false, sessionId: session.id };
   }
   // 微信收到的图片：去重之后才下载，转成 data URL 以图片气泡展示
@@ -1842,10 +1842,10 @@ async function importCloudStoredMessage(
  * 毫秒，纯 createdAt 排序会把回复放到输入前面。带因果锚点的新消息只在必要
  * 时向后校正；旧消息/普通微信消息保持原时间，避免改变既有会话排序。
  */
-export function resolveCloudImportedMessageCreatedAt(
+export async function resolveCloudImportedMessageCreatedAt(
   stored: WeixinCloudStoredMessage,
   session: Pick<ChatSession, "id">,
-): string {
+): Promise<string> {
   const sourceTime = stored.receivedAt || stored.createdAt || new Date().toISOString();
   if (stored.role !== "assistant" || stored.direction !== "outbound") return sourceTime;
 
@@ -1853,7 +1853,7 @@ export function resolveCloudImportedMessageCreatedAt(
     ? stored.replyAfterLocalMessageId.trim()
     : "";
   const localAnchor = anchorId
-    ? loadChatMessages(session.id).find(message => message.id === anchorId)
+    ? (await loadChatMessagesAsync(session.id)).find(message => message.id === anchorId)
     : undefined;
   const anchorTime = localAnchor?.createdAt || stored.replyAfterCreatedAt || "";
   const sourceMs = Date.parse(sourceTime);
@@ -1937,12 +1937,12 @@ function normalizeStoredShortcutMarker(
   return null;
 }
 
-function importCloudAssistantMessage(
+async function importCloudAssistantMessage(
   stored: WeixinCloudStoredMessage,
   session: ChatSession,
   createdAt: string,
-): { inserted: boolean; sessionId: string } {
-  const existing = loadChatMessages(session.id).some(message =>
+): Promise<{ inserted: boolean; sessionId: string }> {
+  const existing = (await loadChatMessagesAsync(session.id)).some(message =>
     message.cloudSync?.source === "weixin-cloud"
     && message.cloudSync.botId === stored.botId
     && message.cloudSync.externalId === stored.externalId
