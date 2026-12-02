@@ -1288,10 +1288,14 @@ export function hydrateChatStorage(): Promise<void> {
         // Normally only the latest row per session is retained. If legacy migration
         // failed, initChatDb deliberately returns the intact localStorage snapshot;
         // preserve it and mark those sessions complete rather than replacing it.
-        _messagesCache = data.messages;
-        if (data.messages.length > 0) {
+        const fallbackRedirectedMessages = data.messages.map(message => {
+            const targetSessionId = normalizedSessions.redirects.get(message.sessionId);
+            return targetSessionId ? { ...message, sessionId: targetSessionId } : message;
+        });
+        _messagesCache = fallbackRedirectedMessages;
+        if (fallbackRedirectedMessages.length > 0) {
             for (const session of normalizedSessions.items) {
-                const rows = data.messages.filter(message => message.sessionId === session.id);
+                const rows = fallbackRedirectedMessages.filter(message => message.sessionId === session.id);
                 if (rows.length > 0) {
                     _fullyLoadedSessionIds.add(session.id);
                     const sortedRows = [...rows].sort(compareChatMessages);
