@@ -3,7 +3,7 @@
 // 所有 iLink 请求通过 /api/weixin 代理转发（解决 CORS）。
 
 import { type WeixinBotConfig } from "./weixin-storage";
-import { createOrGetSession, loadChatMessages, loadChatSessions, pushChatMessage, getLatestCharacterStateValues } from "./chat-storage";
+import { createOrGetSession, loadChatMessagesAsync, loadChatSessions, pushChatMessage, getLatestCharacterStateValuesAsync } from "./chat-storage";
 import { generateChatCompletion, flattenCompletionResult } from "./chat-engine";
 import type { MediaAttachment } from "./tool-executor";
 import { loadMediaBlob, isMediaStoreRef } from "./media-cache-storage";
@@ -868,7 +868,7 @@ async function handleIncomingMessage(
     if (!userContent) return;
 
     const session = createOrGetSession(bot.characterId);
-    const history = loadChatMessages(session.id);
+    const history = await loadChatMessagesAsync(session.id);
 
   try { // ← 顶层 try，任何崩溃都会在聊天窗口显示
 
@@ -942,7 +942,7 @@ async function handleIncomingMessage(
     }
 
     // 3. 用 parseAIResponse 解析（和 follow-up-service / chat-room 一致）
-    const previousState = getLatestCharacterStateValues(bot.characterId);
+    const previousState = await getLatestCharacterStateValuesAsync(bot.characterId);
 
     const { parts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(rawReply, previousState);
 
