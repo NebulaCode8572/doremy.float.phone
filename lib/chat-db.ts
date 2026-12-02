@@ -23,7 +23,7 @@ class ChatDatabase extends Dexie {
         // Existing records are preserved; records without "order" remain readable
         // through the compatibility fallback in the page-query helpers.
         this.version(2).stores({
-            messages: "id, sessionId, createdAt, [sessionId+order+id]",
+            messages: "id, sessionId, createdAt, [sessionId+order+createdAt+id]",
             sessions: "id, contactId",
             contacts: "id, characterId",
         });
@@ -77,10 +77,10 @@ export async function dbLoadLatestChatMessagePage(
     const sessionRows = chatDb.messages.where("sessionId").equals(sessionId);
     const totalCount = await sessionRows.count();
     const orderedRows = chatDb.messages
-        .where("[sessionId+order+id]")
+        .where("[sessionId+order+createdAt+id]")
         .between(
-            [sessionId, Dexie.minKey, Dexie.minKey],
-            [sessionId, Dexie.maxKey, Dexie.maxKey],
+            [sessionId, Dexie.minKey, Dexie.minKey, Dexie.minKey],
+            [sessionId, Dexie.maxKey, Dexie.maxKey, Dexie.maxKey],
         );
     const orderedCount = await orderedRows.count();
 
@@ -116,10 +116,10 @@ export async function dbLoadOlderChatMessagePage(
     const sessionRows = chatDb.messages.where("sessionId").equals(sessionId);
     const totalCount = await sessionRows.count();
     const orderedRows = chatDb.messages
-        .where("[sessionId+order+id]")
+        .where("[sessionId+order+createdAt+id]")
         .between(
-            [sessionId, Dexie.minKey, Dexie.minKey],
-            [sessionId, Dexie.maxKey, Dexie.maxKey],
+            [sessionId, Dexie.minKey, Dexie.minKey, Dexie.minKey],
+            [sessionId, Dexie.maxKey, Dexie.maxKey, Dexie.maxKey],
         );
     const orderedCount = await orderedRows.count();
 
@@ -135,10 +135,10 @@ export async function dbLoadOlderChatMessagePage(
         descending = older.slice(-(limit + 1)).reverse();
     } else {
         const olderRows = chatDb.messages
-            .where("[sessionId+order+id]")
+            .where("[sessionId+order+createdAt+id]")
             .between(
-                [sessionId, Dexie.minKey, Dexie.minKey],
-                [sessionId, cursor.order, cursor.id],
+                [sessionId, Dexie.minKey, Dexie.minKey, Dexie.minKey],
+                [sessionId, cursor.order, cursor.createdAt, cursor.id],
                 false,
                 false,
             );
