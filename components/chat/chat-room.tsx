@@ -795,7 +795,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     ];
 
     return (
-        <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input" data-has-text={inputText.trim() ? "true" : "false"}>
+        <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input" data-has-text={inputText.trim() ? "true" : "false"} data-is-generating={isGenerating ? "true" : "false"}>
             {theaterMode && (
                 <div className="chat-theater-mode-strip" role="status">
                     <span className="chat-theater-mode-icon" aria-hidden="true">
