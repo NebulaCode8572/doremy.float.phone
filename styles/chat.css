@@ -7278,3 +7278,102 @@
   background: currentColor;
   animation: chat-stream-cursor-blink 1s steps(2, start) infinite;
 }
+
+
+/* WeChat-style chat composer: empty / typing states */
+.chat-input-bar[data-ui="input"] {
+  padding: 8px 14px max(8px, env(safe-area-inset-bottom, 0px));
+  background: rgba(247, 247, 247, 0.92);
+  border-top: 0.5px solid rgba(0, 0, 0, 0.08);
+  backdrop-filter: blur(18px) saturate(1.12);
+  -webkit-backdrop-filter: blur(18px) saturate(1.12);
+  gap: 7px;
+}
+
+.chat-input-bar[data-ui="input"] .chat-input-textarea {
+  box-sizing: border-box;
+  min-height: 38px;
+  max-height: 120px;
+  padding: 9px 12px;
+  border: 0 !important;
+  border-radius: 6px !important;
+  background: #fff !important;
+  color: #181818 !important;
+  box-shadow: none !important;
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.chat-input-bar[data-ui="input"] .chat-input-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0;
+  min-height: 38px;
+  padding: 0 1px;
+}
+
+.chat-input-bar[data-ui="input"] .chat-input-actions .ui-bare-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  color: #333 !important;
+  background: transparent;
+}
+
+.chat-input-bar[data-ui="input"] .chat-input-actions .ui-bare-btn:disabled {
+  opacity: 0.35;
+}
+
+.chat-input-bar[data-ui="input"] .chat-input-actions .chat-input-action-hidden {
+  display: none !important;
+}
+
+.chat-input-bar[data-ui="input"][data-has-text="false"] .chat-input-send-btn {
+  display: none !important;
+}
+
+.chat-input-bar[data-ui="input"][data-has-text="true"] .chat-input-send-btn {
+  display: inline-flex !important;
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 58px;
+  height: 32px;
+  margin-left: 4px;
+  padding: 0 13px;
+  border-radius: 5px;
+  color: #fff !important;
+  background: #07C160;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.chat-input-bar[data-ui="input"][data-has-text="true"] .chat-input-send-btn svg {
+  display: none;
+}
+
+.chat-input-bar[data-ui="input"][data-has-text="true"] .chat-input-send-btn::after {
+  content: "发送";
+}
+
+.chat-input-bar[data-ui="input"] .chat-input-ai-btn {
+  flex: 0 0 38px;
+  margin-left: 5px;
+}
+
+.chat-input-bar[data-ui="input"] .chat-input-menu-btn svg {
+  width: 24px;
+  height: 24px;
+}
+
+.chat-input-bar[data-ui="input"] .chat-input-sticker-btn svg {
+  width: 24px;
+  height: 24px;
+}
