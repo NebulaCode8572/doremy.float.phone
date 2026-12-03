@@ -7377,3 +7377,27 @@
   width: 24px;
   height: 24px;
 }
+
+
+.chat-input-bar[data-ui="input"][data-has-text="false"][data-is-generating="false"] .chat-input-send-btn {
+  display: none !important;
+}
+
+.chat-input-bar[data-ui="input"][data-is-generating="true"] .chat-input-send-btn {
+  display: inline-flex !important;
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+  padding: 0;
+  margin-left: 4px;
+  color: #333 !important;
+  background: transparent !important;
+}
+
+.chat-input-bar[data-ui="input"][data-is-generating="true"] .chat-input-send-btn::after {
+  content: none !important;
+}
+
+.chat-input-bar[data-ui="input"][data-is-generating="true"] .chat-input-send-btn svg {
+  display: block !important;
+}
