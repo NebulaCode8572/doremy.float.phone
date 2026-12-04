@@ -74,12 +74,12 @@ const RICH_PATTERNS: {
 }[] = [
     {
         // [背单词App]：在聊天中分享 Float 背单词应用入口。
-        regex: /\\[背单词App\\]/,
+        regex: /\[背单词App\]/,
         build: () => ({ content: "", mediaType: "vocabulary_app_card" }),
     },
     {
         // [单词卡]：从用户已学过的复习词库中抽取挑战单词。
-        regex: /\\[单词卡\\]/,
+        regex: /\[单词卡\]/,
         build: () => {
             const word = getRandomDueVocabularyWord();
             return word
