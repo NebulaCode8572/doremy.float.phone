@@ -701,6 +701,14 @@ async function fireIdleReconnect(rule: IdleReconnectRule, lastUserAt: number) {
 async function fireTimedWake(sched: TimedWakeSchedule) {
     timedWakeFiringSet.add(sched.id);
     removeTimedWakeSchedule(sched.id);
+    // 本地接手触发：撤销服务端兜底预约（生成中被杀由发送保险单接管）
+    cancelBailoutKey(`timedwake:${sched.id}`);
+
+    try {
+        const sessions = loadChatSessions();
+        const session = sessions.find(s => s.id === sched.sessionId);
+        if (!session || session.contactId !== sched.characterId) return;
+
     if (sched.purpose === "vocabulary_daily" && sched.localTime && sched.timeZone) {
         const next = nextDailyAlarmAt(Date.now(), sched.localTime, sched.timeZone);
         saveTimedWakeSchedule({
@@ -711,13 +719,6 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
             delayMinutes: Math.max(1, Math.round((next.fireAt - Date.now()) / 60_000)),
         });
     }
-    // 本地接手触发：撤销服务端兜底预约（生成中被杀由发送保险单接管）
-    cancelBailoutKey(`timedwake:${sched.id}`);
-
-    try {
-        const sessions = loadChatSessions();
-        const session = sessions.find(s => s.id === sched.sessionId);
-        if (!session || session.contactId !== sched.characterId) return;
 
         const latestMessages = await loadChatMessagesAsync(session.id);
         const elapsedMinutes = resolveTimedWakeElapsedMinutes(sched, latestMessages, Date.now());
