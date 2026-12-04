@@ -47,8 +47,11 @@ import {
 import {
     loadTimedWakeSchedules,
     removeTimedWakeSchedule,
+    saveTimedWakeSchedule,
+    makeTimedWakeId,
     type TimedWakeSchedule,
 } from "./timed-wake-storage";
+import { nextDailyAlarmAt } from "./daily-alarm-storage";
 import {
     getMenstrualPeriodCareEvent,
     hasMenstrualPeriodCareTriggered,
@@ -698,6 +701,16 @@ async function fireIdleReconnect(rule: IdleReconnectRule, lastUserAt: number) {
 async function fireTimedWake(sched: TimedWakeSchedule) {
     timedWakeFiringSet.add(sched.id);
     removeTimedWakeSchedule(sched.id);
+    if (sched.purpose === "vocabulary_daily" && sched.localTime && sched.timeZone) {
+        const next = nextDailyAlarmAt(Date.now(), sched.localTime, sched.timeZone);
+        saveTimedWakeSchedule({
+            ...sched,
+            id: makeTimedWakeId(sched.sessionId),
+            fireAt: next.fireAt,
+            createdAt: Date.now(),
+            delayMinutes: Math.max(1, Math.round((next.fireAt - Date.now()) / 60_000)),
+        });
+    }
     // 本地接手触发：撤销服务端兜底预约（生成中被杀由发送保险单接管）
     cancelBailoutKey(`timedwake:${sched.id}`);
 
