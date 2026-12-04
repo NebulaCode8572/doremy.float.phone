@@ -709,16 +709,16 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
         const session = sessions.find(s => s.id === sched.sessionId);
         if (!session || session.contactId !== sched.characterId) return;
 
-    if (sched.purpose === "vocabulary_daily" && sched.localTime && sched.timeZone) {
-        const next = nextDailyAlarmAt(Date.now(), sched.localTime, sched.timeZone);
-        saveTimedWakeSchedule({
-            ...sched,
-            id: makeTimedWakeId(sched.sessionId),
-            fireAt: next.fireAt,
-            createdAt: Date.now(),
-            delayMinutes: Math.max(1, Math.round((next.fireAt - Date.now()) / 60_000)),
-        });
-    }
+        if (sched.purpose === "vocabulary_daily" && sched.localTime && sched.timeZone) {
+            const next = nextDailyAlarmAt(Date.now(), sched.localTime, sched.timeZone);
+            saveTimedWakeSchedule({
+                ...sched,
+                id: makeTimedWakeId(sched.sessionId),
+                fireAt: next.fireAt,
+                createdAt: Date.now(),
+                delayMinutes: Math.max(1, Math.round((next.fireAt - Date.now()) / 60_000)),
+            });
+        }
 
         const latestMessages = await loadChatMessagesAsync(session.id);
         const elapsedMinutes = resolveTimedWakeElapsedMinutes(sched, latestMessages, Date.now());
