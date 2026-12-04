@@ -76,6 +76,11 @@ export function rateVocabularyWord(words: VocabularyWord[], id: string, rating: 
 export function getRandomDueVocabularyWord(): VocabularyWord | null {
   if (typeof localStorage === "undefined") return null;
   const words = loadVocabularyWords();
+  const pendingId = localStorage.getItem(PENDING_CHALLENGE_KEY);
+  if (pendingId) {
+    const pendingWord = words.find(word => word.id === pendingId);
+    if (pendingWord) return pendingWord;
+  }
   const learned = words.filter(word => Boolean(word.firstSeenAt));
   if (!learned.length) return null;
   const now = Date.now();
