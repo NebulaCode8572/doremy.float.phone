@@ -89,13 +89,14 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
     if (signature === reminderSyncKey) return;
     setReminderSyncKey(signature);
     const existingVocabularySchedules = loadTimedWakeSchedules().filter(item => item.purpose === "vocabulary_daily");
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
     const current = existingVocabularySchedules.find(item => item.characterId === characterId
-      && item.localTime === (settings.dailyReminderTime || "20:00"));
+      && item.localTime === (settings.dailyReminderTime || "20:00")
+      && item.timeZone === timeZone);
     existingVocabularySchedules.filter(item => item.id !== current?.id).forEach(item => removeTimedWakeSchedule(item.id));
     if (!settings.dailyReminderEnabled || current) return;
     const session = loadChatSessions().find(item => !item.isGroup && item.contactId === characterId)
       || createOrGetSession(characterId);
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
     const localTime = settings.dailyReminderTime || "20:00";
     const next = nextDailyAlarmAt(Date.now(), localTime, timeZone);
     saveTimedWakeSchedule({
