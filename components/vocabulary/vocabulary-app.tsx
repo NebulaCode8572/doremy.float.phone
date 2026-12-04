@@ -72,7 +72,7 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
   const current = words.find(word => word.id === queue[index]) ?? null;
 
   useEffect(() => {
-    if (!settings.supervisorCharacterId && characters.length) {
+    if (characters.length && !characters.some(character => character.id === settings.supervisorCharacterId)) {
       const next = { ...settings, supervisorCharacterId: characters[0].id };
       setSettings(next);
       saveVocabularySettings(next);
