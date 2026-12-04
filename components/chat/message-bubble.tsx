@@ -2235,6 +2235,20 @@ function MediaFileBubble({
     );
 }
 
+function VocabularyAppEntryBubble() {
+    return (
+        <button
+            type="button"
+            className="vocab-app-entry-card"
+            onClick={() => window.postMessage({ type: "OS_CMD", action: "open_app", appId: "vocabulary" }, "*")}
+        >
+            <span className="vocab-app-entry-mark">Aa</span>
+            <span className="vocab-app-entry-copy"><strong>背单词</strong><small>每日积累 · 闪卡复习</small></span>
+            <span className="vocab-app-entry-action">开始背单词</span>
+        </button>
+    );
+}
+
 function VocabularyChallengeBubble({ msg }: { msg: ChatMessage }) {
     const word = msg.mediaData?.vocabularyWord || "";
     if (!word) return null;
