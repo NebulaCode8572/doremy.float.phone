@@ -33,7 +33,7 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
     let cancelled = false;
     const hydrate = async () => {
       const stored = loadVocabularyWords();
-      if (stored.length >= 5000) {
+      if (stored.filter(word => word.source === "builtin" && word.id.startsWith("cet6-")).length >= 5000) {
         if (!cancelled) { setWords(stored); setIsLoading(false); }
         return;
       }
@@ -42,9 +42,11 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
         if (!response.ok) throw new Error("CET-6 vocabulary unavailable");
         const dataset = await response.json() as VocabularyWord[];
         const progressById = new Map(stored.map(word => [word.id, word]));
+        const datasetIds = new Set(dataset.map(word => word.id));
         const merged = dataset.map(word => ({ ...word, ...(progressById.get(word.id) || {}) }));
+        const legacyBuiltin = stored.filter(word => word.source === "builtin" && !datasetIds.has(word.id));
         const imported = stored.filter(word => word.source === "import");
-        const next = [...merged, ...imported];
+        const next = [...merged, ...legacyBuiltin, ...imported];
         saveVocabularyWords(next);
         if (!cancelled) setWords(next);
       } catch {
@@ -140,11 +142,18 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
     }
     const merged = [...words];
     const ids = new Set(merged.map(word => word.id));
-    parsed.forEach(word => { if (!ids.has(word.id)) merged.push(word); });
+    let added = 0;
+    parsed.forEach(word => {
+      const normalizedId = word.id || `import-${word.word.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+      if (ids.has(normalizedId)) return;
+      ids.add(normalizedId);
+      merged.push({ ...word, id: normalizedId });
+      added += 1;
+    });
     persist(merged);
     setImportText("");
     setShowImport(false);
-    onNotice?.(`已导入 ${merged.length - words.length} 个单词`);
+    onNotice?.(added ? `已导入 ${added} 个新单词` : "这些单词已经在词库里了，没有重复添加");
   }
 
   if (screen === "study" && current) {
@@ -227,7 +236,7 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
           <div><strong>我的词库</strong><span>{words.length} 个单词 · 已掌握 {progress.mastered}</span></div>
           <button className="vocab-icon-button" onClick={() => setShowImport(value => !value)} aria-label="导入单词"><Plus size={20} /></button>
         </div>
-        {showImport && <section className="vocab-import-card"><p>每行一个单词，格式：英文,中文释义,音标,词性,例句；也可粘贴 CSV/TXT 内容。</p><input className="vocab-file-input" type="file" accept=".txt,.csv,.tsv,.json,text/plain,text/csv,application/json" onChange={async event => { const file = event.currentTarget.files?.[0]; if (file) setImportText(await file.text()); }} /><textarea value={importText} onChange={event => setImportText(event.target.value)} placeholder={"abandon,放弃,əˈbændən,v.,He abandoned the plan."} /><button className="vocab-primary-button" onClick={importWords}><Upload size={16} /> 导入单词</button></section>}
+        {showImport && <section className="vocab-import-card"><p>每行一个单词，格式：英文,中文释义,音标,词性,例句；也可粘贴 CSV/TXT 内容。</p><input className="vocab-file-input" type="file" accept=".txt,.csv,.tsv,.json,text/plain,text/csv,application/json" onChange={async event => { const file = event.currentTarget.files?.[0]; if (!file) return; try { setImportText(await file.text()); } catch { onNotice?.("读取文件失败，请换一个 TXT、CSV 或 JSON 文件"); } }} /><textarea value={importText} onChange={event => setImportText(event.target.value)} placeholder={"abandon,放弃,əˈbændən,v.,He abandoned the plan."} /><button className="vocab-primary-button" onClick={importWords}><Upload size={16} /> 导入单词</button></section>}
       </section>
     </main>
   );
