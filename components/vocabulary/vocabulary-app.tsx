@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, BookOpen, Check, ChevronRight, Headphones, Plus, RotateCcw, Settings2, Upload } from "lucide-react";
+import { ArrowLeft, BookOpen, ChevronRight, Headphones, Plus, RotateCcw, Settings2, Upload } from "lucide-react";
 import {
-  getVocabularyProgress,\n  getVocabularyDailyProgress,
+  getVocabularyProgress,
+  getVocabularyDailyProgress,
   loadVocabularySettings,
   loadVocabularyWords,
   saveVocabularySettings,
@@ -15,7 +16,7 @@ import { VOCABULARY_STARTER_WORDS } from "@/lib/vocabulary-seed";
 
 type Props = { onClose: () => void; onNotice?: (message: string) => void };
 
-type Screen = "home" | "study" | "answer" | "review";
+type Screen = "home" | "study" | "answer";
 
 export function VocabularyApp({ onClose, onNotice }: Props) {
   const [words, setWords] = useState<VocabularyWord[]>([]);
@@ -54,7 +55,8 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
     void hydrate();
     return () => { cancelled = true; };
   }, []);
-  const progress = useMemo(() => getVocabularyProgress(words), [words]);\n  const dailyProgress = useMemo(() => getVocabularyDailyProgress(words, settings), [words, settings]);
+  const progress = useMemo(() => getVocabularyProgress(words), [words]);
+  const dailyProgress = useMemo(() => getVocabularyDailyProgress(words, settings), [words, settings]);
   const current = words.find(word => word.id === queue[index]) ?? null;
 
   function persist(next: VocabularyWord[]) {
