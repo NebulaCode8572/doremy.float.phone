@@ -10,7 +10,7 @@
  */
 
 import type { ChatMessage } from "./chat-storage";
-import { getRandomDueVocabularyWord } from "./vocabulary-storage";
+import { getRandomDueVocabularyWord, recordPendingVocabularyChallenge } from "./vocabulary-storage";
 import type { StateValue } from "./chat-storage";
 import { parseStateValues, mergeStateValues } from "./state-value-parser";
 import { stripActionShells } from "./action-parser";
@@ -76,6 +76,14 @@ const RICH_PATTERNS: {
         // [背单词App]：在聊天中分享 Float 背单词应用入口。
         regex: /\[背单词App\]/,
         build: () => ({ content: "", mediaType: "vocabulary_app_card" }),
+    },
+    {
+        // [单词卡评价]：由角色根据用户回答更新该挑战词的复习进度。
+        regex: /\\[单词卡评价[：:](again|hard|known)\\]/,
+        build: (m) => {
+            recordPendingVocabularyChallenge(m[1] as "again" | "hard" | "known");
+            return { content: "" };
+        },
     },
     {
         // [单词卡]：从用户已学过的复习词库中抽取挑战单词。
