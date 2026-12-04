@@ -88,7 +88,7 @@ export function getVocabularyDailyProgress(words: VocabularyWord[], settings = l
   start.setHours(0, 0, 0, 0);
   const startAt = start.getTime();
   const newToday = words.filter(word => word.firstSeenAt && word.firstSeenAt >= startAt).length;
-  const reviewedToday = words.filter(word => word.lastReviewedAt && word.lastReviewedAt >= startAt).length;
+  const reviewedToday = words.filter(word => word.firstSeenAt && word.firstSeenAt < startAt && word.lastReviewedAt && word.lastReviewedAt >= startAt).length;
   return {
     newToday,
     reviewedToday,
