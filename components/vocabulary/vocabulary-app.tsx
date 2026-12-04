@@ -134,6 +134,9 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
   function persist(next: VocabularyWord[]) {
     setWords(next);
     saveVocabularyWords(next);
+    // Refresh the server-side reminder snapshot whenever learning progress changes.
+    const reminder = loadTimedWakeSchedules().find(item => item.purpose === "vocabulary_daily");
+    if (reminder) saveTimedWakeSchedule({ ...reminder });
   }
 
   function begin(mode: "daily" | "review") {
