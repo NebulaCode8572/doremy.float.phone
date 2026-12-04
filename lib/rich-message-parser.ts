@@ -73,6 +73,21 @@ const RICH_PATTERNS: {
     build: (m: RegExpMatchArray) => ParsedMessagePart;
 }[] = [
     {
+        // [背单词App]：在聊天中分享 Float 背单词应用入口。
+        regex: /\\[背单词App\\]/,
+        build: () => ({ content: "", mediaType: "vocabulary_app_card" }),
+    },
+    {
+        // [单词卡]：从用户已学过的复习词库中抽取挑战单词。
+        regex: /\\[单词卡\\]/,
+        build: () => {
+            const word = getRandomDueVocabularyWord();
+            return word
+                ? { content: "", mediaType: "vocabulary_card", mediaData: { vocabularyWord: word.word, vocabularyWordId: word.id } }
+                : { content: "我想给你出一道单词挑战，不过复习词库还是空的。先去背单词 App 学几个词吧～" };
+        },
+    },
+    {
         // 3段格式：[红包:金额:个数:留言]
         regex: new RegExp(`\\[红包${C}(\\d+(?:\\.\\d+)?)${C}(\\d+)${C}([^\\]]*)\\]`),
         build: (m) => ({
