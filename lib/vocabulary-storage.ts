@@ -1,7 +1,5 @@
 "use client";
 
-import { kvGet, kvSet } from "@/lib/kv-db";
-
 export type VocabularyWord = {
   id: string;
   word: string;
