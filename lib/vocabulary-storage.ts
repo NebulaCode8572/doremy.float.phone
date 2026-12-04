@@ -84,3 +84,33 @@ export function getRandomDueVocabularyWord(): VocabularyWord | null {
   const candidates = due.length ? due : learned;
   return candidates[Math.floor(Math.random() * candidates.length)] ?? null;
 }
+
+export function getVocabularyDailyProgress(words: VocabularyWord[], settings = loadVocabularySettings()) {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const startAt = start.getTime();
+  const newToday = words.filter(word => word.firstSeenAt && word.firstSeenAt >= startAt).length;
+  const reviewedToday = words.filter(word => word.lastReviewedAt && word.lastReviewedAt >= startAt).length;
+  return {
+    newToday,
+    reviewedToday,
+    newGoal: settings.dailyNewCount,
+    reviewGoal: settings.dailyReviewCount,
+    newComplete: newToday >= settings.dailyNewCount,
+    reviewComplete: reviewedToday >= settings.dailyReviewCount,
+  };
+}
+
+export function buildVocabularyStatusForPrompt(): string {
+  const words = loadVocabularyWords();
+  if (!words.length) return "";
+  const settings = loadVocabularySettings();
+  const progress = getVocabularyDailyProgress(words, settings);
+  const due = words.filter(word => word.firstSeenAt && word.nextReviewAt <= Date.now()).length;
+  return [
+    "【背单词学习状态（来自 Float 单词 App 的本地记录）】",
+    `今日新词：${progress.newToday}/${progress.newGoal}；今日复习：${progress.reviewedToday}/${progress.reviewGoal}；待复习库存：${due}。`,
+    `今日任务：新词${progress.newComplete ? "已完成" : "未完成"}，复习${progress.reviewComplete ? "已完成" : "未完成"}。`,
+    "请根据这些真实进度自然地关心和监督用户，不要虚构学习记录；不要把未完成说成失败，鼓励用户从小目标开始。",
+  ].join("\n");
+}
