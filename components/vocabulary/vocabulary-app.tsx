@@ -13,6 +13,10 @@ import {
   type VocabularyWord,
 } from "@/lib/vocabulary-storage";
 import { VOCABULARY_STARTER_WORDS } from "@/lib/vocabulary-seed";
+import { loadCharacters } from "@/lib/character-storage";
+import type { Character } from "@/lib/character-types";
+import { createOrGetSession, loadChatSessions, pushChatMessage, CHAT_REQUEST_REPLY_EVENT } from "@/lib/chat-storage";
+import { CHAT_OPEN_SESSION_EVENT } from "@/lib/chat-notification-events";
 
 type Props = { onClose: () => void; onNotice?: (message: string) => void };
 
@@ -22,12 +26,15 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
   const [words, setWords] = useState<VocabularyWord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [settings, setSettings] = useState(loadVocabularySettings);
+  const [characters, setCharacters] = useState<Character[]>([]);
   const [screen, setScreen] = useState<Screen>("home");
   const [queue, setQueue] = useState<string[]>([]);
   const [index, setIndex] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
   const [importText, setImportText] = useState("");
   const [showImport, setShowImport] = useState(false);
+
+  useEffect(() => { setCharacters(loadCharacters()); }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,6 +70,31 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
   const progress = useMemo(() => getVocabularyProgress(words), [words]);
   const dailyProgress = useMemo(() => getVocabularyDailyProgress(words, settings), [words, settings]);
   const current = words.find(word => word.id === queue[index]) ?? null;
+
+  useEffect(() => {
+    if (!settings.supervisorCharacterId && characters.length) {
+      const next = { ...settings, supervisorCharacterId: characters[0].id };
+      setSettings(next);
+      saveVocabularySettings(next);
+    }
+  }, [characters, settings]);
+
+  function askCharacterToCheckProgress() {
+    const characterId = settings.supervisorCharacterId;
+    if (!characterId || !characters.some(character => character.id === characterId)) {
+      onNotice?.("先在监督设置里选择一位 Char");
+      return;
+    }
+    const existing = loadChatSessions().find(session => !session.isGroup && session.contactId === characterId);
+    const session = existing || createOrGetSession(characterId);
+    pushChatMessage({
+      sessionId: session.id,
+      role: "user",
+      content: "来检查一下我今天的背单词进度吧。请根据你的性格监督我，告诉我还差多少，并给我一个容易开始的小目标。",
+    });
+    window.dispatchEvent(new CustomEvent(CHAT_OPEN_SESSION_EVENT, { detail: { sessionId: session.id } }));
+    window.setTimeout(() => window.dispatchEvent(new CustomEvent(CHAT_REQUEST_REPLY_EVENT, { detail: { sessionId: session.id } })), 350);
+  }
 
   function persist(next: VocabularyWord[]) {
     setWords(next);
@@ -224,12 +256,19 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
           <div className="vocab-progress vocab-home-progress"><span style={{ width: `${progress.percent}%` }} /></div>
           <button className="vocab-primary-button vocab-start-button" onClick={() => begin("daily")} disabled={isLoading}><BookOpen size={17} /> {isLoading ? "正在准备六级词库…" : "开始背单词"}</button>
           <button className="vocab-secondary-button" onClick={() => begin("review")} disabled={isLoading}><RotateCcw size={15} /> 开始复习 · {progress.due} 个待复习</button>
+          <button className="vocab-secondary-button vocab-supervisor-button" onClick={askCharacterToCheckProgress} disabled={!characters.length}><span>✦</span> 让 Char 检查今日进度</button>
         </div>
         {showSettings && (
           <section className="vocab-settings-card">
             <h2>每日学习目标</h2>
             <label>每天新单词<input type="number" min="1" max="100" value={settings.dailyNewCount} onChange={event => { const next = { ...settings, dailyNewCount: Math.max(1, Math.min(100, Number(event.target.value) || 1)) }; setSettings(next); saveVocabularySettings(next); }} /></label>
             <label>每天复习单词<input type="number" min="0" max="200" value={settings.dailyReviewCount} onChange={event => { const next = { ...settings, dailyReviewCount: Math.max(0, Math.min(200, Number(event.target.value) || 0)) }; setSettings(next); saveVocabularySettings(next); }} /></label>
+            <label>单词监督官
+              <select value={settings.supervisorCharacterId || ""} onChange={event => { const next = { ...settings, supervisorCharacterId: event.target.value }; setSettings(next); saveVocabularySettings(next); }}>
+                {characters.length ? characters.map(character => <option key={character.id} value={character.id}>{character.name}</option>) : <option value="">暂无可选 Char</option>}
+              </select>
+            </label>
+            <p className="vocab-settings-hint">Char 会按自己的性格查看真实学习进度，不会统一使用机械式催促。</p>
           </section>
         )}
         <div className="vocab-library-row">
