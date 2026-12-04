@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, BookOpen, Check, ChevronRight, Headphones, Plus, RotateCcw, Settings2, Upload } from "lucide-react";
 import {
-  getVocabularyProgress,
+  getVocabularyProgress,\n  getVocabularyDailyProgress,
   loadVocabularySettings,
   loadVocabularyWords,
   saveVocabularySettings,
@@ -32,7 +32,7 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
     if (stored.length) setWords(stored);
     else { setWords(VOCABULARY_STARTER_WORDS); saveVocabularyWords(VOCABULARY_STARTER_WORDS); }
   }, []);
-  const progress = useMemo(() => getVocabularyProgress(words), [words]);
+  const progress = useMemo(() => getVocabularyProgress(words), [words]);\n  const dailyProgress = useMemo(() => getVocabularyDailyProgress(words, settings), [words, settings]);
   const current = words.find(word => word.id === queue[index]) ?? null;
 
   function persist(next: VocabularyWord[]) {
@@ -160,7 +160,7 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
             <div><strong>{settings.dailyNewCount}</strong><span>今日新词</span></div>
             <div><strong>{settings.dailyReviewCount}</strong><span>今日复习</span></div>
           </div>
-          <div className="vocab-progress-caption"><span>已学习 {progress.learned} / {words.length}</span><span>{progress.percent}%</span></div>
+          <div className="vocab-progress-caption"><span>今日新词 {dailyProgress.newToday}/{dailyProgress.newGoal} · 复习 {dailyProgress.reviewedToday}/{dailyProgress.reviewGoal}</span><span>{progress.percent}%</span></div>
           <div className="vocab-progress vocab-home-progress"><span style={{ width: `${progress.percent}%` }} /></div>
           <button className="vocab-primary-button vocab-start-button" onClick={() => begin("daily")}><BookOpen size={17} /> 开始背单词</button>
           <button className="vocab-secondary-button" onClick={() => begin("review")}><RotateCcw size={15} /> 开始复习 · {progress.due} 个待复习</button>
@@ -176,7 +176,7 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
           <div><strong>我的词库</strong><span>{words.length} 个单词 · 已掌握 {progress.mastered}</span></div>
           <button className="vocab-icon-button" onClick={() => setShowImport(value => !value)} aria-label="导入单词"><Plus size={20} /></button>
         </div>
-        {showImport && <section className="vocab-import-card"><p>每行一个单词，格式：英文,中文释义,音标,词性,例句</p><textarea value={importText} onChange={event => setImportText(event.target.value)} placeholder={"abandon,放弃,əˈbændən,v.,He abandoned the plan."} /><button className="vocab-primary-button" onClick={importWords}><Upload size={16} /> 导入单词</button></section>}
+        {showImport && <section className="vocab-import-card"><p>每行一个单词，格式：英文,中文释义,音标,词性,例句；也可粘贴 CSV/TXT 内容。</p><textarea value={importText} onChange={event => setImportText(event.target.value)} placeholder={"abandon,放弃,əˈbændən,v.,He abandoned the plan."} /><button className="vocab-primary-button" onClick={importWords}><Upload size={16} /> 导入单词</button></section>}
       </section>
     </main>
   );
