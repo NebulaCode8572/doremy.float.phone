@@ -16,6 +16,9 @@ export type TimedWakeSchedule = {
     intent: string;
     /** 创建来源：tool=角色自己约的（"你当时想着"视角）/ user=用户预约（"TA拜托你"视角）。缺省按 tool。 */
     source?: "tool" | "user";
+    purpose?: "vocabulary_daily";
+    localTime?: string;
+    timeZone?: string;
 };
 
 export function makeTimedWakeId(sessionId: string): string {
@@ -44,16 +47,21 @@ function saveTimedWakeSchedules(schedules: TimedWakeSchedule[]): void {
 
 export function saveTimedWakeSchedule(schedule: TimedWakeSchedule): void {
     const all = loadTimedWakeSchedules();
-    const next = all.filter(item => item.sessionId !== schedule.sessionId);
+    const isVocabularyReminder = schedule.purpose === "vocabulary_daily";
+    const next = all.filter(item => item.id !== schedule.id && (
+        item.sessionId !== schedule.sessionId
+        || (isVocabularyReminder ? item.purpose !== "vocabulary_daily" : item.purpose === "vocabulary_daily")
+    ));
     next.push(schedule);
     saveTimedWakeSchedules(next);
 }
 
-export function clearTimedWakeSchedule(sessionId: string): void {
-    // 先取出被清掉的条目，逐个撤销服务端预约——只改本地会让那条已经挂上去的
-    // 任务照常在原定时刻触发，用户看到「已经取消了，通知还是弹了」。
-    const removing = loadTimedWakeSchedules().filter(item => item.sessionId === sessionId);
-    saveTimedWakeSchedules(loadTimedWakeSchedules().filter(item => item.sessionId !== sessionId));
+export function clearTimedWakeSchedule(sessionId: string, purpose?: "vocabulary_daily"): void {
+    // 普通「稍后联系」的取消不应误删背单词的每日监督排期。
+    const shouldRemove = (item: TimedWakeSchedule) => item.sessionId === sessionId
+        && (purpose ? item.purpose === purpose : item.purpose !== "vocabulary_daily");
+    const removing = loadTimedWakeSchedules().filter(shouldRemove);
+    saveTimedWakeSchedules(loadTimedWakeSchedules().filter(item => !shouldRemove(item)));
     for (const item of removing) emitBailoutCancel({ key: `timedwake:${item.id}` });
 }
 
@@ -72,5 +80,8 @@ function isTimedWakeSchedule(value: unknown): value is TimedWakeSchedule {
         && typeof item.fireAt === "number"
         && typeof item.createdAt === "number"
         && typeof item.delayMinutes === "number"
-        && typeof item.intent === "string";
+        && typeof item.intent === "string"
+        && (item.purpose === undefined || item.purpose === "vocabulary_daily")
+        && (item.localTime === undefined || typeof item.localTime === "string")
+        && (item.timeZone === undefined || typeof item.timeZone === "string");
 }
