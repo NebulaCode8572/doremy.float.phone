@@ -11,6 +11,7 @@ import {
   rateVocabularyWord,
   type VocabularyWord,
 } from "@/lib/vocabulary-storage";
+import { VOCABULARY_STARTER_WORDS } from "@/lib/vocabulary-seed";
 
 type Props = { onClose: () => void; onNotice?: (message: string) => void };
 
@@ -26,7 +27,11 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
   const [importText, setImportText] = useState("");
   const [showImport, setShowImport] = useState(false);
 
-  useEffect(() => setWords(loadVocabularyWords()), []);
+  useEffect(() => {
+    const stored = loadVocabularyWords();
+    if (stored.length) setWords(stored);
+    else { setWords(VOCABULARY_STARTER_WORDS); saveVocabularyWords(VOCABULARY_STARTER_WORDS); }
+  }, []);
   const progress = useMemo(() => getVocabularyProgress(words), [words]);
   const current = words.find(word => word.id === queue[index]) ?? null;
 
