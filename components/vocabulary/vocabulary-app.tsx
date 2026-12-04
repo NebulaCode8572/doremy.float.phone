@@ -180,22 +180,23 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
     try {
       const raw = JSON.parse(importText) as Array<Record<string, unknown>>;
       if (Array.isArray(raw)) {
-        parsed = raw.map((item, index) => {
+        parsed = raw.flatMap((item, index): VocabularyWord[] => {
           const word = String(item.word ?? item.英文 ?? "").trim();
           const meaning = String(item.meaning ?? item.translation ?? item.中文 ?? "").trim();
-          return word && meaning ? {
+          if (!word || !meaning) return [];
+          return [{
             id: String(item.id ?? `import-${word.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${index}`),
             word,
             phonetic: String(item.phonetic ?? item.uk ?? item.us ?? ""),
             partOfSpeech: String(item.partOfSpeech ?? item.type ?? ""),
             meaning,
             example: String(item.example ?? item.sentence ?? ""),
-            source: "import" as const,
+            source: "import",
             nextReviewAt: 0,
             intervalDays: 1,
             ease: 2.3,
-          } : null;
-        }).filter((item): item is VocabularyWord => Boolean(item));
+          }];
+        });
       }
     } catch { /* plain text / CSV */ }
     if (!parsed.length) parsed = importText.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map((line, index) => {
