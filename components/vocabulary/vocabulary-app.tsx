@@ -100,7 +100,29 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
   }
 
   function importWords() {
-    const parsed = importText.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map((line, index) => {
+    let parsed: VocabularyWord[] = [];
+    try {
+      const raw = JSON.parse(importText) as Array<Record<string, unknown>>;
+      if (Array.isArray(raw)) {
+        parsed = raw.map((item, index) => {
+          const word = String(item.word ?? item.英文 ?? "").trim();
+          const meaning = String(item.meaning ?? item.translation ?? item.中文 ?? "").trim();
+          return word && meaning ? {
+            id: String(item.id ?? `import-${word.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${index}`),
+            word,
+            phonetic: String(item.phonetic ?? item.uk ?? item.us ?? ""),
+            partOfSpeech: String(item.partOfSpeech ?? item.type ?? ""),
+            meaning,
+            example: String(item.example ?? item.sentence ?? ""),
+            source: "import" as const,
+            nextReviewAt: 0,
+            intervalDays: 1,
+            ease: 2.3,
+          } : null;
+        }).filter((item): item is VocabularyWord => Boolean(item));
+      }
+    } catch { /* plain text / CSV */ }
+    if (!parsed.length) parsed = importText.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map((line, index) => {
       const parts = line.split(/[,，\t]/).map(value => value.trim());
       if (index === 0 && /^(word|英文|单词)$/i.test(parts[0])) return null;
       const word = parts[0] || "";
@@ -201,7 +223,7 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
           <div><strong>我的词库</strong><span>{words.length} 个单词 · 已掌握 {progress.mastered}</span></div>
           <button className="vocab-icon-button" onClick={() => setShowImport(value => !value)} aria-label="导入单词"><Plus size={20} /></button>
         </div>
-        {showImport && <section className="vocab-import-card"><p>每行一个单词，格式：英文,中文释义,音标,词性,例句；也可粘贴 CSV/TXT 内容。</p><textarea value={importText} onChange={event => setImportText(event.target.value)} placeholder={"abandon,放弃,əˈbændən,v.,He abandoned the plan."} /><button className="vocab-primary-button" onClick={importWords}><Upload size={16} /> 导入单词</button></section>}
+        {showImport && <section className="vocab-import-card"><p>每行一个单词，格式：英文,中文释义,音标,词性,例句；也可粘贴 CSV/TXT 内容。</p><input className="vocab-file-input" type="file" accept=".txt,.csv,.tsv,.json,text/plain,text/csv,application/json" onChange={async event => { const file = event.currentTarget.files?.[0]; if (file) setImportText(await file.text()); }} /><textarea value={importText} onChange={event => setImportText(event.target.value)} placeholder={"abandon,放弃,əˈbændən,v.,He abandoned the plan."} /><button className="vocab-primary-button" onClick={importWords}><Upload size={16} /> 导入单词</button></section>}
       </section>
     </main>
   );
