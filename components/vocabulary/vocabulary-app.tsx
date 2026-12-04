@@ -28,9 +28,31 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
   const [showImport, setShowImport] = useState(false);
 
   useEffect(() => {
-    const stored = loadVocabularyWords();
-    if (stored.length) setWords(stored);
-    else { setWords(VOCABULARY_STARTER_WORDS); saveVocabularyWords(VOCABULARY_STARTER_WORDS); }
+    let cancelled = false;
+    const hydrate = async () => {
+      const stored = loadVocabularyWords();
+      if (stored.length >= 5000) {
+        if (!cancelled) setWords(stored);
+        return;
+      }
+      try {
+        const response = await fetch("/vocabulary/cet6.json", { cache: "force-cache" });
+        if (!response.ok) throw new Error("CET-6 vocabulary unavailable");
+        const dataset = await response.json() as VocabularyWord[];
+        const progressById = new Map(stored.map(word => [word.id, word]));
+        const merged = dataset.map(word => ({ ...word, ...(progressById.get(word.id) || {}) }));
+        const imported = stored.filter(word => word.source === "import");
+        const next = [...merged, ...imported];
+        saveVocabularyWords(next);
+        if (!cancelled) setWords(next);
+      } catch {
+        const fallback = stored.length ? stored : VOCABULARY_STARTER_WORDS;
+        if (!stored.length) saveVocabularyWords(fallback);
+        if (!cancelled) setWords(fallback);
+      }
+    };
+    void hydrate();
+    return () => { cancelled = true; };
   }, []);
   const progress = useMemo(() => getVocabularyProgress(words), [words]);\n  const dailyProgress = useMemo(() => getVocabularyDailyProgress(words, settings), [words, settings]);
   const current = words.find(word => word.id === queue[index]) ?? null;
@@ -41,8 +63,9 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
   }
 
   function begin(mode: "daily" | "review") {
-    const due = words.filter(word => mode === "review" ? word.nextReviewAt <= Date.now() : !word.firstSeenAt);
-    const selected = due.slice(0, mode === "review" ? settings.dailyReviewCount : settings.dailyNewCount);
+    const due = words.filter(word => Boolean(word.firstSeenAt) && word.nextReviewAt <= Date.now()).slice(0, settings.dailyReviewCount);
+    const fresh = words.filter(word => !word.firstSeenAt).slice(0, settings.dailyNewCount);
+    const selected = mode === "review" ? due : [...due, ...fresh];
     if (!selected.length) {
       onNotice?.(mode === "review" ? "目前没有待复习的单词" : "词库里暂时没有未学习的新单词");
       return;
