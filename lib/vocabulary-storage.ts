@@ -17,7 +17,7 @@ export type VocabularyWord = {
   masteredAt?: number;
 };
 
-export type VocabularySettings = { dailyNewCount: number; dailyReviewCount: number; supervisorCharacterId?: string };
+export type VocabularySettings = { dailyNewCount: number; dailyReviewCount: number; supervisorCharacterId?: string; dailyReminderEnabled?: boolean; dailyReminderTime?: string };
 
 const WORDS_KEY = "vocabulary:words:v1";
 const SETTINGS_KEY = "vocabulary:settings:v1";
