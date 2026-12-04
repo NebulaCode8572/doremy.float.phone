@@ -73,3 +73,14 @@ export function rateVocabularyWord(words: VocabularyWord[], id: string, rating: 
     };
   });
 }
+
+export function getRandomDueVocabularyWord(): VocabularyWord | null {
+  if (typeof localStorage === "undefined") return null;
+  const words = loadVocabularyWords();
+  const learned = words.filter(word => Boolean(word.firstSeenAt));
+  if (!learned.length) return null;
+  const now = Date.now();
+  const due = learned.filter(word => word.nextReviewAt <= now);
+  const candidates = due.length ? due : learned;
+  return candidates[Math.floor(Math.random() * candidates.length)] ?? null;
+}
