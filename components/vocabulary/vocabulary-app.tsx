@@ -20,6 +20,7 @@ type Screen = "home" | "study" | "answer";
 
 export function VocabularyApp({ onClose, onNotice }: Props) {
   const [words, setWords] = useState<VocabularyWord[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [settings, setSettings] = useState(loadVocabularySettings);
   const [screen, setScreen] = useState<Screen>("home");
   const [queue, setQueue] = useState<string[]>([]);
@@ -33,7 +34,7 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
     const hydrate = async () => {
       const stored = loadVocabularyWords();
       if (stored.length >= 5000) {
-        if (!cancelled) setWords(stored);
+        if (!cancelled) { setWords(stored); setIsLoading(false); }
         return;
       }
       try {
@@ -50,6 +51,8 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
         const fallback = stored.length ? stored : VOCABULARY_STARTER_WORDS;
         if (!stored.length) saveVocabularyWords(fallback);
         if (!cancelled) setWords(fallback);
+      } finally {
+        if (!cancelled) setIsLoading(false);
       }
     };
     void hydrate();
@@ -65,6 +68,7 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
   }
 
   function begin(mode: "daily" | "review") {
+    if (isLoading) return;
     const due = words.filter(word => Boolean(word.firstSeenAt) && word.nextReviewAt <= Date.now()).slice(0, settings.dailyReviewCount);
     const fresh = words.filter(word => !word.firstSeenAt).slice(0, settings.dailyNewCount);
     const selected = mode === "review" ? due : [...due, ...fresh];
@@ -209,8 +213,8 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
           </div>
           <div className="vocab-progress-caption"><span>今日新词 {dailyProgress.newToday}/{dailyProgress.newGoal} · 复习 {dailyProgress.reviewedToday}/{dailyProgress.reviewGoal}</span><span>{progress.percent}%</span></div>
           <div className="vocab-progress vocab-home-progress"><span style={{ width: `${progress.percent}%` }} /></div>
-          <button className="vocab-primary-button vocab-start-button" onClick={() => begin("daily")}><BookOpen size={17} /> 开始背单词</button>
-          <button className="vocab-secondary-button" onClick={() => begin("review")}><RotateCcw size={15} /> 开始复习 · {progress.due} 个待复习</button>
+          <button className="vocab-primary-button vocab-start-button" onClick={() => begin("daily")} disabled={isLoading}><BookOpen size={17} /> {isLoading ? "正在准备六级词库…" : "开始背单词"}</button>
+          <button className="vocab-secondary-button" onClick={() => begin("review")} disabled={isLoading}><RotateCcw size={15} /> 开始复习 · {progress.due} 个待复习</button>
         </div>
         {showSettings && (
           <section className="vocab-settings-card">
