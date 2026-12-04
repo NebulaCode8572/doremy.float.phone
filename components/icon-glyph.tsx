@@ -49,6 +49,7 @@ type IconGlyphProps = {
 
 const MDI_PATHS: Record<IconId, string> = {
   memo: mdiBookOpenPageVariant,
+  vocabulary: mdiBookOpenVariant,
   settings: mdiCogOutline,
   chat: mdiMessageProcessing,
   diary: mdiBookOpenPageVariant,
