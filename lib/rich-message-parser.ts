@@ -79,7 +79,7 @@ const RICH_PATTERNS: {
     },
     {
         // [单词卡评价]：由角色根据用户回答更新该挑战词的复习进度。
-        regex: /\\[单词卡评价[：:](again|hard|known)\\]/,
+        regex: /\[单词卡评价[：:](again|hard|known)\]/,
         build: (m) => {
             recordPendingVocabularyChallenge(m[1] as "again" | "hard" | "known");
             return { content: "" };
