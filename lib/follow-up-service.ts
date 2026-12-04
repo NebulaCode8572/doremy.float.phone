@@ -747,6 +747,9 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
                 appTags: ["chat", "text", wakeTag],
                 timedWakeElapsedMinutes: elapsedMinutes,
                 timedWakeIntent: sched.intent,
+                ephemeralSystemNote: sched.purpose === "vocabulary_daily"
+                    ? "这是每日背单词监督提醒。只发送聊天消息，不要发起语音或视频通话。请根据本轮提供的真实学习进度，按你自己的性格自然提醒；如果今日目标已完成就肯定用户，不要再催。"
+                    : undefined,
             },
         );
 
