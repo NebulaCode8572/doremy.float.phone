@@ -308,7 +308,7 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
             </label>
             <label className="vocab-reminder-toggle"><input type="checkbox" checked={settings.dailyReminderEnabled === true} onChange={event => { const next = { ...settings, dailyReminderEnabled: event.target.checked }; setSettings(next); saveVocabularySettings(next); }} /> 每天让 Char 主动提醒我</label>
             {settings.dailyReminderEnabled && <label>每日提醒时间<input type="time" value={settings.dailyReminderTime || "20:00"} onChange={event => { const next = { ...settings, dailyReminderTime: event.target.value }; setSettings(next); saveVocabularySettings(next); }} /></label>}
-            <p className="vocab-settings-hint">Char 会按自己的性格查看真实学习进度；如果当天已完成目标，就不会继续催促。</p>
+            <p className="vocab-settings-hint">Char 会按自己的性格查看真实学习进度；如果当天已完成目标，就不会继续催促。离线提醒需要账号推送可用，否则需保持 Float 在后台运行。</p>
           </section>
         )}
         <div className="vocab-library-row">
