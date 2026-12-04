@@ -17,6 +17,8 @@ import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
 import { createOrGetSession, loadChatSessions, pushChatMessage, CHAT_REQUEST_REPLY_EVENT } from "@/lib/chat-storage";
 import { CHAT_OPEN_SESSION_EVENT } from "@/lib/chat-notification-events";
+import { loadTimedWakeSchedules, makeTimedWakeId, removeTimedWakeSchedule, saveTimedWakeSchedule } from "@/lib/timed-wake-storage";
+import { nextDailyAlarmAt } from "@/lib/daily-alarm-storage";
 
 type Props = { onClose: () => void; onNotice?: (message: string) => void };
 
@@ -27,6 +29,7 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
   const [isLoading, setIsLoading] = useState(true);
   const [settings, setSettings] = useState(loadVocabularySettings);
   const [characters, setCharacters] = useState<Character[]>([]);
+  const [reminderSyncKey, setReminderSyncKey] = useState("");
   const [screen, setScreen] = useState<Screen>("home");
   const [queue, setQueue] = useState<string[]>([]);
   const [index, setIndex] = useState(0);
@@ -78,6 +81,37 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
       saveVocabularySettings(next);
     }
   }, [characters, settings]);
+
+  useEffect(() => {
+    if (!characters.length) return;
+    const characterId = settings.supervisorCharacterId || characters[0].id;
+    const signature = `${settings.dailyReminderEnabled ? "on" : "off"}|${settings.dailyReminderTime || "20:00"}|${characterId}`;
+    if (signature === reminderSyncKey) return;
+    setReminderSyncKey(signature);
+    const existingVocabularySchedules = loadTimedWakeSchedules().filter(item => item.purpose === "vocabulary_daily");
+    const current = existingVocabularySchedules.find(item => item.characterId === characterId
+      && item.localTime === (settings.dailyReminderTime || "20:00"));
+    existingVocabularySchedules.filter(item => item.id !== current?.id).forEach(item => removeTimedWakeSchedule(item.id));
+    if (!settings.dailyReminderEnabled || current) return;
+    const session = loadChatSessions().find(item => !item.isGroup && item.contactId === characterId)
+      || createOrGetSession(characterId);
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
+    const localTime = settings.dailyReminderTime || "20:00";
+    const next = nextDailyAlarmAt(Date.now(), localTime, timeZone);
+    saveTimedWakeSchedule({
+      id: makeTimedWakeId(session.id),
+      sessionId: session.id,
+      characterId,
+      fireAt: next.fireAt,
+      createdAt: Date.now(),
+      delayMinutes: Math.max(1, Math.round((next.fireAt - Date.now()) / 60_000)),
+      intent: "这是用户专门设置的每日背单词监督。请主动查看今天的学习情况，按照你自己的性格自然地提醒用户开始或继续背单词；不要机械念进度，也不要羞辱或施压。如果今天目标已经完成，就肯定用户并轻松收尾。",
+      source: "user",
+      purpose: "vocabulary_daily",
+      localTime,
+      timeZone,
+    });
+  }, [characters, settings.dailyReminderEnabled, settings.dailyReminderTime, settings.supervisorCharacterId, reminderSyncKey]);
 
   function askCharacterToCheckProgress() {
     const characterId = settings.supervisorCharacterId;
@@ -268,7 +302,9 @@ export function VocabularyApp({ onClose, onNotice }: Props) {
                 {characters.length ? characters.map(character => <option key={character.id} value={character.id}>{character.name}</option>) : <option value="">暂无可选 Char</option>}
               </select>
             </label>
-            <p className="vocab-settings-hint">Char 会按自己的性格查看真实学习进度，不会统一使用机械式催促。</p>
+            <label className="vocab-reminder-toggle"><input type="checkbox" checked={settings.dailyReminderEnabled === true} onChange={event => { const next = { ...settings, dailyReminderEnabled: event.target.checked }; setSettings(next); saveVocabularySettings(next); }} /> 每天让 Char 主动提醒我</label>
+            {settings.dailyReminderEnabled && <label>每日提醒时间<input type="time" value={settings.dailyReminderTime || "20:00"} onChange={event => { const next = { ...settings, dailyReminderTime: event.target.value }; setSettings(next); saveVocabularySettings(next); }} /></label>}
+            <p className="vocab-settings-hint">Char 会按自己的性格查看真实学习进度；如果当天已完成目标，就不会继续催促。</p>
           </section>
         )}
         <div className="vocab-library-row">
