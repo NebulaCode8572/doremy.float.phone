@@ -21,6 +21,7 @@ export type VocabularySettings = { dailyNewCount: number; dailyReviewCount: numb
 
 const WORDS_KEY = "vocabulary:words:v1";
 const SETTINGS_KEY = "vocabulary:settings:v1";
+const PENDING_CHALLENGE_KEY = "vocabulary:pending-challenge:v1";
 const DEFAULT_SETTINGS: VocabularySettings = { dailyNewCount: 20, dailyReviewCount: 20 };
 
 export function loadVocabularyWords(): VocabularyWord[] {
@@ -80,7 +81,9 @@ export function getRandomDueVocabularyWord(): VocabularyWord | null {
   const now = Date.now();
   const due = learned.filter(word => word.nextReviewAt <= now);
   const candidates = due.length ? due : learned;
-  return candidates[Math.floor(Math.random() * candidates.length)] ?? null;
+  const selected = candidates[Math.floor(Math.random() * candidates.length)] ?? null;
+  if (selected) { try { localStorage.setItem(PENDING_CHALLENGE_KEY, selected.id); } catch { /* storage unavailable */ } }
+  return selected;
 }
 
 export function getVocabularyDailyProgress(words: VocabularyWord[], settings = loadVocabularySettings()) {
@@ -104,11 +107,30 @@ export function buildVocabularyStatusForPrompt(): string {
   if (!words.length) return "";
   const settings = loadVocabularySettings();
   const progress = getVocabularyDailyProgress(words, settings);
+  const pending = getPendingVocabularyChallenge();
   const due = words.filter(word => word.firstSeenAt && word.nextReviewAt <= Date.now()).length;
   return [
     "【背单词学习状态（来自 Float 单词 App 的本地记录）】",
     `今日新词：${progress.newToday}/${progress.newGoal}；今日复习：${progress.reviewedToday}/${progress.reviewGoal}；待复习库存：${due}。`,
     `今日任务：新词${progress.newComplete ? "已完成" : "未完成"}，复习${progress.reviewComplete ? "已完成" : "未完成"}。`,
+    ...(pending ? [`当前单词挑战等待回答：${pending.word}。用户回答后请判断是否正确，并在回复末尾输出 [单词卡评价:known]（正确）、[单词卡评价:hard]（接近但不完整）或 [单词卡评价:again]（错误/不知道），不要向用户解释这些标记。`] : []),
     "请根据这些真实进度自然地关心和监督用户，不要虚构学习记录；不要把未完成说成失败，鼓励用户从小目标开始。",
   ].join("\n");
+}
+
+export function getPendingVocabularyChallenge(): VocabularyWord | null {
+  try {
+    const id = localStorage.getItem(PENDING_CHALLENGE_KEY);
+    return id ? loadVocabularyWords().find(word => word.id === id) ?? null : null;
+  } catch { return null; }
+}
+
+export function recordPendingVocabularyChallenge(rating: "again" | "hard" | "known"): void {
+  try {
+    const id = localStorage.getItem(PENDING_CHALLENGE_KEY);
+    if (!id) return;
+    const words = loadVocabularyWords();
+    saveVocabularyWords(rateVocabularyWord(words, id, rating));
+    localStorage.removeItem(PENDING_CHALLENGE_KEY);
+  } catch { /* storage unavailable */ }
 }
