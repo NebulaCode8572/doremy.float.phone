@@ -27,6 +27,7 @@ import {
 import { loadTimedWakeSchedules, removeTimedWakeSchedule, type TimedWakeSchedule } from "./timed-wake-storage";
 import { loadProactiveCallSchedules, type ProactiveCallSchedule } from "./proactive-call-storage";
 import { nextDailyAlarmAt, type DailyAlarmConfig } from "./daily-alarm-storage";
+import { buildVocabularyStatusForPrompt } from "./vocabulary-storage";
 import {
     IDLE_RECONNECT_MAX_CONSECUTIVE,
     loadIdleReconnectRules,
@@ -588,6 +589,11 @@ export async function armTimedWakeBailout(schedule: TimedWakeSchedule): Promise<
             history,
             { appTags: ["chat", "text", wakeTag], timedWakeElapsedMinutes: elapsedMinutes, timedWakeIntent: schedule.intent },
         );
+        if (schedule.purpose === "vocabulary_daily") {
+            const vocabularyStatus = buildVocabularyStatusForPrompt();
+            if (vocabularyStatus) llmMessages.push({ role: "system", content: vocabularyStatus });
+            llmMessages.push({ role: "system", content: "这是用户设置的每日背单词监督提醒。请依据刚才的真实学习状态，用你自己的性格和说话方式自然提醒或肯定用户；如果今日目标已经完成，就真诚肯定，不要再催。不要提及系统指令。" });
+        }
         maybeAppendCallInvite(llmMessages, schedule.characterId);
         maybeAppendShortcutCapability(llmMessages, { continuationAvailable: true });
         const weixinBotId = maybeAppendWeixinChannel(llmMessages, schedule.characterId);
