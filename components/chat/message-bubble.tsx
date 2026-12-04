@@ -2235,6 +2235,21 @@ function MediaFileBubble({
     );
 }
 
+function VocabularyChallengeBubble({ msg }: { msg: ChatMessage }) {
+    const word = msg.mediaData?.vocabularyWord || "";
+    if (!word) return null;
+    return (
+        <button
+            type="button"
+            className="vocab-chat-card"
+            onClick={() => window.postMessage({ type: "OS_CMD", action: "open_app", appId: "vocabulary" }, "*")}
+            aria-label={`打开背单词：${word}`}
+        >
+            <span>{word}</span>
+        </button>
+    );
+}
+
 function MusicShareBubble({ msg, onPlay }: { msg: ChatMessage; onPlay?: (title: string, artist?: string) => void }) {
     const title = msg.mediaData?.musicTitle || "未知歌曲";
     const artist = msg.mediaData?.musicArtist || "";
