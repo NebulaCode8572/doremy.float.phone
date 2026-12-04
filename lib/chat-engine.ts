@@ -85,7 +85,7 @@ import { pushApiLog } from "./api-log-store";
 export { getApiLogs, clearApiLogs, type DebugInfo } from "./api-log-store";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
 import { getInternalCapability, getInternalCapabilitySubToolDefinitions, TIMED_WAKE_CAPABILITY_ID } from "./internal-capability-storage";
-import { buildMemoPromptDigest } from "./memo-archive-storage";
+import { buildMemoPromptDigest } from "./memo-archive-storage";\nimport { buildVocabularyStatusForPrompt } from "./vocabulary-storage";
 import { isMediaStoreRef, loadMediaBlob } from "./media-cache-storage";
 import {
     DEFAULT_CHAT_BILINGUAL_PROMPT,
@@ -2107,7 +2107,7 @@ export async function buildChatPromptMessages(
         offlineSummaryTag: preset?.story_summary_tag?.trim() || "summary",
         nativeToolHistory: usesNativeActions,
     });
-    if (memoDigest) {
+    const vocabularyStatus = resolvedAppId === "chat" && !session.isGroup && !isOfflineMode\n        ? buildVocabularyStatusForPrompt()\n        : "";\n    if (vocabularyStatus) {\n        llmMessages.push({ role: "system", content: vocabularyStatus });\n    }\n    if (memoDigest) {
         llmMessages.push({
             role: "system",
             content: [
