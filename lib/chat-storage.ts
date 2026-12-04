@@ -127,7 +127,7 @@ export type ChatMessage = {
         | "meeting_invite"
         | "accept_red_packet" | "decline_red_packet" | "accept_transfer" | "decline_transfer"
         | "payment_request" | "accept_payment_request" | "decline_payment_request"
-        | "music" | "music_share" | "music_notify" | "music_not_found" | "vocabulary_card"
+        | "music" | "music_share" | "music_notify" | "music_not_found" | "vocabulary_card" | "vocabulary_app_card"
         | "xiaohongshu_note_share"
         | "gift"
         | "contact_card"
