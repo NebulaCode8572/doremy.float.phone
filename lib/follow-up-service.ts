@@ -569,7 +569,12 @@ const IDLE_RECONNECT_POLL_INTERVAL_MS = 60_000;
 const ACTIVE_MESSAGE_SERVER_GRACE_MS = 100_000;
 
 async function pollIdleReconnect(now: number) {
-    if (loadProactiveMessageSettings().mode === "autonomous") return;
+    if (loadProactiveMessageSettings().mode === "autonomous") {
+        for (const rule of loadIdleReconnectRules()) {
+            await cancelBailoutPrefix(`idle:${rule.id}:`);
+        }
+        return;
+    }
     if (now - lastIdleReconnectPollAt < IDLE_RECONNECT_POLL_INTERVAL_MS) return;
     lastIdleReconnectPollAt = now;
 
