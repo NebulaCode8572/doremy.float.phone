@@ -57,6 +57,12 @@ export function saveTimedWakeSchedule(schedule: TimedWakeSchedule): void {
     }
 }
 
+export function clearAutonomousTimedWakeSchedules(): void {
+    for (const item of loadTimedWakeSchedules().filter(schedule => schedule.source === "ai")) {
+        removeTimedWakeSchedule(item.id);
+    }
+}
+
 export function clearTimedWakeSchedule(sessionId: string): void {
     // 先取出被清掉的条目，逐个撤销服务端预约——只改本地会让那条已经挂上去的
     // 任务照常在原定时刻触发，用户看到「已经取消了，通知还是弹了」。
