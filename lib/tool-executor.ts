@@ -3525,6 +3525,7 @@ async function executeTimedWakeTool(call: ToolCall, context?: ToolExecutionConte
     const fireAt = now + delayMinutes * 60 * 1000;
     const proactiveSettings = loadProactiveMessageSettings();
     let autonomyReservationId: string | undefined;
+    let autonomyUserMessageAt: number | undefined;
     let scheduleSource: "tool" | "ai" = "tool";
     if (proactiveSettings.mode === "autonomous") {
         const history = await loadChatMessagesAsync(context.sessionId);
@@ -3538,11 +3539,16 @@ async function executeTimedWakeTool(call: ToolCall, context?: ToolExecutionConte
             return { name: "稍后主动联系", success: false, error: reservation.reason, userNotice: reservation.reason };
         }
         autonomyReservationId = reservation.reservationId;
+        autonomyUserMessageAt = userMessageAt;
         scheduleSource = "ai";
     }
 
+    const scheduleId = makeTimedWakeId(context.sessionId);
+    const triggerKey = scheduleSource === "ai" && typeof autonomyUserMessageAt === "number"
+        ? `autonomous:${encodeURIComponent(context.sessionId)}:${autonomyUserMessageAt}:${scheduleId}`
+        : undefined;
     const schedule = {
-        id: makeTimedWakeId(context.sessionId),
+        id: scheduleId,
         sessionId: context.sessionId,
         characterId: context.characterId,
         createdAt: now,
@@ -3551,6 +3557,7 @@ async function executeTimedWakeTool(call: ToolCall, context?: ToolExecutionConte
         intent,
         source: scheduleSource,
         ...(autonomyReservationId ? { autonomyReservationId } : {}),
+        ...(triggerKey ? { triggerKey, autonomyUserMessageAt } : {}),
     };
     saveTimedWakeSchedule(schedule);
     // 离线推送兜底：到点时 App 被杀也能由服务端接管生成（动态引入避免模块环）
