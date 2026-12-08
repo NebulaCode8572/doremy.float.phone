@@ -138,6 +138,19 @@ export function cancelAutonomousProactiveMessage(reservationId?: string): void {
     saveActivity(items);
 }
 
+export function cancelAutonomousProactiveMessagesForSession(sessionId: string): void {
+    if (!sessionId) return;
+    const items = loadActivity();
+    let changed = false;
+    for (const item of items) {
+        if (item.sessionId === sessionId && item.status === "scheduled") {
+            item.status = "cancelled";
+            changed = true;
+        }
+    }
+    if (changed) saveActivity(items);
+}
+
 export function markAutonomousProactiveMessageSent(reservationId?: string, sentAt = Date.now()): void {
     if (!reservationId) return;
     const items = loadActivity();
