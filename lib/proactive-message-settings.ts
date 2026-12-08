@@ -20,6 +20,7 @@ export type AutonomousProactiveActivity = {
     sessionId: string;
     userMessageAt: number;
     scheduledAt: number;
+    fireAt?: number;
     sentAt?: number;
     status: "scheduled" | "sent" | "cancelled";
 };
@@ -89,22 +90,24 @@ function localDateKey(timestamp: number): string {
 export function reserveAutonomousProactiveMessage(input: {
     sessionId: string;
     userMessageAt: number;
+    fireAt: number;
     now?: number;
 }): { ok: true; reservationId: string } | { ok: false; reason: string } {
     const settings = loadProactiveMessageSettings();
     if (settings.mode !== "autonomous") return { ok: false, reason: "当前未启用 AI 自主选择模式" };
     const now = input.now ?? Date.now();
     const items = loadActivity().filter(item => item.status !== "cancelled");
-    const todayCount = items.filter(item => localDateKey(item.scheduledAt) === localDateKey(now)).length;
+    const todayCount = items.filter(item => localDateKey(item.sentAt ?? item.fireAt ?? item.scheduledAt) === localDateKey(input.fireAt)).length;
     if (todayCount >= settings.dailyLimit) return { ok: false, reason: `已达到每天 ${settings.dailyLimit} 条主动消息的上限` };
 
-    const latest = items.reduce<AutonomousProactiveActivity | null>(
-        (best, item) => !best || item.scheduledAt > best.scheduledAt ? item : best,
-        null,
-    );
-    if (latest && now - latest.scheduledAt < settings.minIntervalHours * 60 * 60 * 1000) {
-        const remaining = Math.ceil((settings.minIntervalHours * 60 * 60 * 1000 - (now - latest.scheduledAt)) / 60000);
-        return { ok: false, reason: `主动消息间隔还没到，至少再等约 ${remaining} 分钟` };
+    const minGapMs = settings.minIntervalHours * 60 * 60 * 1000;
+    const tooClose = items
+        .map(item => item.sentAt ?? item.fireAt ?? item.scheduledAt)
+        .map(at => Math.abs(input.fireAt - at))
+        .find(gap => gap < minGapMs);
+    if (typeof tooClose === "number") {
+        const remaining = Math.ceil((minGapMs - tooClose) / 60000);
+        return { ok: false, reason: `与另一条主动消息的预计发送时间太近，请至少错开 ${settings.minIntervalHours} 小时（还差约 ${remaining} 分钟）` };
     }
 
     const consecutive = items.filter(item => item.sessionId === input.sessionId
@@ -119,6 +122,7 @@ export function reserveAutonomousProactiveMessage(input: {
         sessionId: input.sessionId,
         userMessageAt: input.userMessageAt,
         scheduledAt: now,
+        fireAt: input.fireAt,
         status: "scheduled",
     });
     saveActivity(items);
