@@ -19,6 +19,9 @@ export type TimedWakeSchedule = {
     source?: "tool" | "user" | "ai";
     /** 频控预留 ID；仅 AI 自主模式使用。 */
     autonomyReservationId?: string;
+    /** 服务端兜底任务键；自主模式带会话与未回复轮次标识。 */
+    triggerKey?: string;
+    autonomyUserMessageAt?: number;
 };
 
 export function makeTimedWakeId(sessionId: string): string {
@@ -52,7 +55,7 @@ export function saveTimedWakeSchedule(schedule: TimedWakeSchedule): void {
     next.push(schedule);
     saveTimedWakeSchedules(next);
     for (const item of removing) {
-        emitBailoutCancel({ key: `timedwake:${item.id}` });
+        emitBailoutCancel({ key: item.triggerKey || `timedwake:${item.id}` });
         cancelAutonomousProactiveMessage(item.autonomyReservationId);
     }
 }
@@ -78,7 +81,7 @@ export function removeTimedWakeSchedule(id: string, options: { preserveAutonomyR
     const removing = loadTimedWakeSchedules().find(item => item.id === id);
     saveTimedWakeSchedules(loadTimedWakeSchedules().filter(item => item.id !== id));
     // 同上：本地删除必须同步撤销服务端预约。
-    emitBailoutCancel({ key: `timedwake:${id}` });
+    emitBailoutCancel({ key: removing?.triggerKey || `timedwake:${id}` });
     if (!options.preserveAutonomyReservation) cancelAutonomousProactiveMessage(removing?.autonomyReservationId);
 }
 
