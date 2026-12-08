@@ -1,6 +1,7 @@
 import { emitBailoutCancel } from "./bailout-cancel";
 import { markBailoutDirty } from "./bailout-dirty";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
+import { cancelAutonomousProactiveMessage } from "./proactive-message-settings";
 
 export const TIMED_WAKE_SCHEDULES_KEY = "ai_phone_timed_wake_schedules_v1";
 
@@ -15,7 +16,9 @@ export type TimedWakeSchedule = {
     delayMinutes: number;
     intent: string;
     /** 创建来源：tool=角色自己约的（"你当时想着"视角）/ user=用户预约（"TA拜托你"视角）。缺省按 tool。 */
-    source?: "tool" | "user";
+    source?: "tool" | "user" | "ai";
+    /** 频控预留 ID；仅 AI 自主模式使用。 */
+    autonomyReservationId?: string;
 };
 
 export function makeTimedWakeId(sessionId: string): string {
@@ -54,13 +57,18 @@ export function clearTimedWakeSchedule(sessionId: string): void {
     // 任务照常在原定时刻触发，用户看到「已经取消了，通知还是弹了」。
     const removing = loadTimedWakeSchedules().filter(item => item.sessionId === sessionId);
     saveTimedWakeSchedules(loadTimedWakeSchedules().filter(item => item.sessionId !== sessionId));
-    for (const item of removing) emitBailoutCancel({ key: `timedwake:${item.id}` });
+    for (const item of removing) {
+        emitBailoutCancel({ key: `timedwake:${item.id}` });
+        cancelAutonomousProactiveMessage(item.autonomyReservationId);
+    }
 }
 
-export function removeTimedWakeSchedule(id: string): void {
+export function removeTimedWakeSchedule(id: string, options: { preserveAutonomyReservation?: boolean } = {}): void {
+    const removing = loadTimedWakeSchedules().find(item => item.id === id);
     saveTimedWakeSchedules(loadTimedWakeSchedules().filter(item => item.id !== id));
     // 同上：本地删除必须同步撤销服务端预约。
     emitBailoutCancel({ key: `timedwake:${id}` });
+    if (!options.preserveAutonomyReservation) cancelAutonomousProactiveMessage(removing?.autonomyReservationId);
 }
 
 function isTimedWakeSchedule(value: unknown): value is TimedWakeSchedule {
