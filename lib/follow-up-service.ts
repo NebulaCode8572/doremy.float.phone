@@ -31,6 +31,7 @@ import {
     type IdleReconnectRule,
 } from "./idle-reconnect-storage";
 import { loadFollowUpConfig } from "./settings-storage";
+import { loadProactiveMessageSettings } from "./proactive-message-settings";
 import { parseAIResponse } from "./rich-message-parser";
 import type { ParsedMessagePart } from "./rich-message-parser";
 import { getStatusRegionConfig, isCustomStatusRegionActive } from "./chat-status-region";
@@ -171,6 +172,11 @@ export function stopFollowUpService() {
 /** Schedule a follow-up for a session (called by ChatRoom after AI replies).
  *  Purely anxiety-driven: no anxiety field or below threshold → no follow-up. */
 export function scheduleFollowUp(sessionId: string, count: number, stateValues?: StateValue[]) {
+    if (loadProactiveMessageSettings().mode === "autonomous") {
+        clearFollowUpSchedule(sessionId);
+        cancelFollowUpBailout(sessionId);
+        return;
+    }
     const config = loadFollowUpConfig();
 
     if (!stateValues || stateValues.length === 0) {
@@ -363,7 +369,12 @@ function pollSchedules() {
     try {
         const schedules = loadAllFollowUpSchedules();
         const now = Date.now();
-        for (const sched of schedules) {
+        if (loadProactiveMessageSettings().mode === "autonomous") {
+            for (const sched of schedules) {
+                clearFollowUpSchedule(sched.sessionId);
+                cancelFollowUpBailout(sched.sessionId);
+            }
+        } else for (const sched of schedules) {
             if (sched.fireAt > now) {
                 const remainSec = Math.round((sched.fireAt - now) / 1000);
                 if (remainSec % 10 === 0) console.log(`[FollowUp] Waiting: session=${sched.sessionId}, ${remainSec}s remaining`);
@@ -558,6 +569,7 @@ const IDLE_RECONNECT_POLL_INTERVAL_MS = 60_000;
 const ACTIVE_MESSAGE_SERVER_GRACE_MS = 100_000;
 
 async function pollIdleReconnect(now: number) {
+    if (loadProactiveMessageSettings().mode === "autonomous") return;
     if (now - lastIdleReconnectPollAt < IDLE_RECONNECT_POLL_INTERVAL_MS) return;
     lastIdleReconnectPollAt = now;
 
