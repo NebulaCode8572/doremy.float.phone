@@ -582,7 +582,7 @@ export async function armTimedWakeBailout(schedule: TimedWakeSchedule): Promise<
         const history = await loadChatMessagesAsync(session.id);
         const elapsedMinutes = resolveTimedWakeElapsedMinutes(schedule, history);
 
-        const wakeTag = schedule.source === "user" ? "user_timed_wake" : "timed_wake";
+        const wakeTag = schedule.source === "user" ? "user_timed_wake" : schedule.source === "ai" ? "ai_autonomous_wake" : "timed_wake";
         const { llmMessages, character, config, preset, regexes, userIdentity } = await buildChatPromptMessages(
             session,
             history,
