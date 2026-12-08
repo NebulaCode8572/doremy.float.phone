@@ -726,6 +726,11 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
             cancelAutonomousProactiveMessage(sched.autonomyReservationId);
             return;
         }
+        if (sched.source === "ai" && isWithinPushQuietHours(Date.now())) {
+            cancelAutonomousProactiveMessage(sched.autonomyReservationId);
+            window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: sched.sessionId } }));
+            return;
+        }
 
         const latestMessages = await loadChatMessagesAsync(session.id);
         const elapsedMinutes = resolveTimedWakeElapsedMinutes(sched, latestMessages, Date.now());
