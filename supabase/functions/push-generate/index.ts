@@ -564,6 +564,7 @@ Deno.serve(async (req: Request) => {
       dailyLimit?: number;
       minIntervalHours?: number;
       maxConsecutiveNoReply?: number;
+      quietHours?: string;
     } | undefined;
     if (job.trigger_key.startsWith("autonomous:")) {
       const suppress = async (note: string) => {
@@ -586,6 +587,20 @@ Deno.serve(async (req: Request) => {
         const date = new Date(at + timezoneOffsetMin * 60_000);
         return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
       };
+      const quietMatch = String(autonomousMeta.quietHours || "").match(/^(\\d{1,2}):(\\d{2})\\s*[-~—](\\d{1,2}):(\\d{2})$/);
+      if (quietMatch) {
+        const startMin = Number(quietMatch[1]) * 60 + Number(quietMatch[2]);
+        const endMin = Number(quietMatch[3]) * 60 + Number(quietMatch[4]);
+        const localTime = new Date(executeAt + timezoneOffsetMin * 60_000);
+        const minuteOfDay = localTime.getUTCHours() * 60 + localTime.getUTCMinutes();
+        const inQuietHours = startMin < endMin
+          ? minuteOfDay >= startMin && minuteOfDay < endMin
+          : startMin > endMin && (minuteOfDay >= startMin || minuteOfDay < endMin);
+        if (inQuietHours) {
+          await suppress("autonomous message falls within quiet hours; suppressed");
+          return;
+        }
+      }
 
       const activityResponse = await rest(
         `push_jobs?user_id=eq.${encodeURIComponent(job.user_id)}`
@@ -606,14 +621,15 @@ Deno.serve(async (req: Request) => {
       const sortedRows = activityRows
         .map(row => ({ ...row, at: Date.parse(row.execute_at) }))
         .filter(row => Number.isFinite(row.at))
-        .sort((a, b) => a.at - b.at);
+        .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
       const sameDayRows = sortedRows.filter(row => localDateKey(row.at) === localDateKey(executeAt));
       const dailyRank = sameDayRows.findIndex(row => row.id === job.id);
       const sessionPrefix = job.trigger_key.split(":").slice(0, 3).join(":") + ":";
       const sameConversationRows = sortedRows.filter(row => row.trigger_key.startsWith(sessionPrefix));
       const conversationRank = sameConversationRows.findIndex(row => row.id === job.id);
-      const hasTooCloseEarlierJob = sortedRows.some(row =>
-        row.id !== job.id && row.at < executeAt && executeAt - row.at < minIntervalMs,
+      const currentRank = sortedRows.findIndex(row => row.id === job.id);
+      const hasTooCloseEarlierJob = currentRank > 0 && sortedRows.slice(0, currentRank).some(row =>
+        executeAt - row.at < minIntervalMs,
       );
       if (dailyRank < 0 || dailyRank >= dailyLimit) {
         await suppress(`autonomous daily cap reached (${dailyLimit}); later task suppressed`);
