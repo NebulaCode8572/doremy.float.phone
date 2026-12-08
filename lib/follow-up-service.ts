@@ -20,7 +20,7 @@ import {
 } from "./chat-storage";
 import type { ChatMessage, StateValue } from "./chat-storage";
 import { generateChatCompletion, flattenCompletionResult } from "./chat-engine";
-import { armFollowUpBailout, armIdleReconnectBailout, cancelBailoutKey, cancelBailoutPrefix, cancelFollowUpBailout, startBailoutHeartbeat } from "./push-bailout-client";
+import { armFollowUpBailout, armIdleReconnectBailout, cancelBailoutKey, cancelBailoutPrefix, cancelFollowUpBailout, fetchScheduledJobStatus, startBailoutHeartbeat } from "./push-bailout-client";
 import { hasAccountPushSubscription, isWithinPushQuietHours } from "./push-client";
 import {
     IDLE_RECONNECT_MAX_CONSECUTIVE,
@@ -745,6 +745,25 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
             markAutonomousProactiveMessageSent(sched.autonomyReservationId);
             window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
             return;
+        }
+
+        // 自主任务若已被云端领取/完成/限流，本地不能再生成第二份，否则会绕过云端频控。
+        if (sched.source === "ai" && sched.triggerKey) {
+            const cloud = await fetchScheduledJobStatus(sched.triggerKey);
+            if (cloud.ok && cloud.job) {
+                if (cloud.job.status === "cancelled") {
+                    cancelAutonomousProactiveMessage(sched.autonomyReservationId);
+                    window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
+                    return;
+                }
+                if (cloud.job.status === "done" || cloud.job.status === "running") {
+                    // done 表示云端已经作出本轮决定（包括选择静默）；running 表示云端已接手，
+                    // 本地不抢跑。running 超过宽限期仍未完成时也按一次尝试计入频控。
+                    markAutonomousProactiveMessageSent(sched.autonomyReservationId);
+                    window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
+                    return;
+                }
+            }
         }
 
         console.log("[TimedWake] Dispatching followup-started for session:", session.id);
