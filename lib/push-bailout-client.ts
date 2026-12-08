@@ -607,7 +607,7 @@ export async function armTimedWakeBailout(schedule: TimedWakeSchedule): Promise<
             return { url: req.url, headers: req.headers, body: req.body, providerKind: req.providerKind };
         }, config.enableImageRecognition === true);
         const posted = await postBailoutJob({
-            triggerKey: `timedwake:${schedule.id}`,
+            triggerKey: schedule.triggerKey || `timedwake:${schedule.id}`,
             kind: "timed_task",
             executeAtMs: schedule.fireAt + 15_000,
             request,
@@ -623,6 +623,15 @@ export async function armTimedWakeBailout(schedule: TimedWakeSchedule): Promise<
                 appId: "chat",
                 appTags: ["chat", "text", wakeTag],
                 armAt: new Date(schedule.fireAt).toISOString(),
+                ...(schedule.source === "ai" ? {
+                    autonomousProactive: {
+                        userMessageAt: schedule.autonomyUserMessageAt ?? 0,
+                        timezoneOffsetMin: -new Date().getTimezoneOffset(),
+                        dailyLimit: loadProactiveMessageSettings().dailyLimit,
+                        minIntervalHours: loadProactiveMessageSettings().minIntervalHours,
+                        maxConsecutiveNoReply: loadProactiveMessageSettings().maxConsecutiveNoReply,
+                    },
+                } : {}),
             },
         });
         return posted ? { ok: true } : { ok: false, reason: "服务端预约接口没有确认成功" };
