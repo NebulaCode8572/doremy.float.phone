@@ -587,7 +587,7 @@ Deno.serve(async (req: Request) => {
         const date = new Date(at + timezoneOffsetMin * 60_000);
         return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
       };
-      const quietMatch = String(autonomousMeta.quietHours || "").match(/^(\d{1,2}):(\d{2})\s*[-~—](\d{1,2}):(\d{2})$/);
+      const quietMatch = String(autonomousMeta.quietHours || "").match(/^(\d{1,2}):(\d{2})\s*[-~—]\s*(\d{1,2}):(\d{2})$/);
       if (quietMatch) {
         const startMin = Number(quietMatch[1]) * 60 + Number(quietMatch[2]);
         const endMin = Number(quietMatch[3]) * 60 + Number(quietMatch[4]);
