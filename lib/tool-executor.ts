@@ -95,7 +95,8 @@ import {
     searchLocalDataRecords,
 } from "./local-data-fs";
 import { makeTimedWakeId, saveTimedWakeSchedule } from "./timed-wake-storage";
-import { pushChatMessage } from "./chat-storage";
+import { loadChatMessagesAsync, pushChatMessage } from "./chat-storage";
+import { loadProactiveMessageSettings, reserveAutonomousProactiveMessage } from "./proactive-message-settings";
 import { makeProactiveCallId, removeProactiveCallSchedule, saveProactiveCallSchedule } from "./proactive-call-storage";
 import { resolveUserIdentity } from "./settings-storage";
 import { attachAbortSignal, isAbortError, throwIfAborted } from "./abort-utils";
@@ -3519,6 +3520,24 @@ async function executeTimedWakeTool(call: ToolCall, context?: ToolExecutionConte
         };
     }
 
+    const proactiveSettings = loadProactiveMessageSettings();
+    let autonomyReservationId: string | undefined;
+    let scheduleSource: "tool" | "ai" = "tool";
+    if (proactiveSettings.mode === "autonomous") {
+        const history = await loadChatMessagesAsync(context.sessionId);
+        const lastUserMessage = [...history].reverse().find(message => message.role === "user");
+        const userMessageAt = lastUserMessage ? Date.parse(lastUserMessage.createdAt) : Number.NaN;
+        if (!Number.isFinite(userMessageAt)) {
+            return { name: "稍后主动联系", success: false, error: "找不到最近一条用户消息，暂时不能安排自主联系" };
+        }
+        const reservation = reserveAutonomousProactiveMessage({ sessionId: context.sessionId, userMessageAt });
+        if (!reservation.ok) {
+            return { name: "稍后主动联系", success: false, error: reservation.reason, userNotice: reservation.reason };
+        }
+        autonomyReservationId = reservation.reservationId;
+        scheduleSource = "ai";
+    }
+
     const delayMinutes = numberArg(call.args.delayMinutes ?? call.args.delay_minutes, 1, 10080, 15);
     const now = Date.now();
     const schedule = {
@@ -3529,6 +3548,8 @@ async function executeTimedWakeTool(call: ToolCall, context?: ToolExecutionConte
         fireAt: now + delayMinutes * 60 * 1000,
         delayMinutes,
         intent,
+        source: scheduleSource,
+        ...(autonomyReservationId ? { autonomyReservationId } : {}),
     };
     saveTimedWakeSchedule(schedule);
     // 离线推送兜底：到点时 App 被杀也能由服务端接管生成（动态引入避免模块环）
