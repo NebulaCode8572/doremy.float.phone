@@ -987,6 +987,7 @@ export async function stopCharacterScheduledActivity(
         const sessions = loadChatSessions().filter(session => !session.isGroup && session.contactId === characterId);
         for (const session of sessions) {
             await cancelBailoutPrefix(`followup:${session.id}:`);
+            await cancelBailoutPrefix(`autonomous:${encodeURIComponent(session.id)}:`);
             await deleteScheduledJob(`reply:${session.id}`);
         }
         // ② 冷场重连：撤服务端链，并关掉本地规则（否则 10 分钟内必然重挂）
