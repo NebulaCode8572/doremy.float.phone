@@ -42,7 +42,9 @@ export function PushSchedulePanel() {
     // 挂载时算好的快照，而用户完全可能「先打开这个页面、再去上面部署」，
     // 那一刻父组件的值还是旧的，面板就会一直显示「未启用」。
     const [cloudActive, setCloudActive] = useState(true);
-    const [proactiveSettings, setProactiveSettings] = useState<ProactiveMessageSettings>(() => loadProactiveMessageSettings());
+    const [proactiveSettings, setProactiveSettings] = useState<ProactiveMessageSettings>({ mode: "scheduled", dailyLimit: 3, minIntervalHours: 4, maxConsecutiveNoReply: 2 });
+
+    useEffect(() => { setProactiveSettings(loadProactiveMessageSettings()); }, []);
 
     const changeProactiveMode = (mode: ProactiveMessageSettings["mode"]) => {
         const next = { ...proactiveSettings, mode };
