@@ -72,7 +72,7 @@ export function clearTimedWakeSchedule(sessionId: string): void {
     const removing = loadTimedWakeSchedules().filter(item => item.sessionId === sessionId);
     saveTimedWakeSchedules(loadTimedWakeSchedules().filter(item => item.sessionId !== sessionId));
     for (const item of removing) {
-        emitBailoutCancel({ key: `timedwake:${item.id}` });
+        emitBailoutCancel({ key: item.triggerKey || `timedwake:${item.id}` });
         cancelAutonomousProactiveMessage(item.autonomyReservationId);
     }
 }
