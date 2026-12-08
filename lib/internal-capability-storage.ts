@@ -155,7 +155,7 @@ function getTimedWakeUsageGuide(): string {
     if (settings.mode !== "autonomous") return TIMED_WAKE_USAGE_GUIDE;
     return TIMED_WAKE_USAGE_GUIDE
         .replace("用途：为当前聊天约定「过一会儿主动联系对方」。这不是睡觉醒来——而是你现在决定隔一段时间再主动找对方；到点后系统会把你当时的想法推回上下文，你再决定发消息还是先不发。", "用途：AI 自主选择模式。你可以根据聊天内容、对方作息和自己的角色状态，自主决定是否安排未来联系；不必为了使用工具而安排，觉得没有必要就保持安静。")
-        .replace("规则：", `规则：\n- 全账号每天最多安排 ${settings.dailyLimit} 条自主主动消息，任意两条至少间隔 ${settings.minIntervalHours} 小时。\n- 对方未回复前，同一聊天最多连续主动联系 ${settings.maxConsecutiveNoReply} 次；达到上限后等对方回复。\n- 只有存在具体、自然的联系理由时才安排，不要用空洞的“看看在不在”刷存在感。`);
+        .replace("规则：", `规则：\n- 本机每天最多安排 ${settings.dailyLimit} 条自主主动消息，任意两条至少间隔 ${settings.minIntervalHours} 小时。\n- 对方未回复前，同一聊天最多连续主动联系 ${settings.maxConsecutiveNoReply} 次；达到上限后等对方回复。\n- 只有存在具体、自然的联系理由时才安排，不要用空洞的“看看在不在”刷存在感。`);
 } 
 
 const PROACTIVE_CALL_PARAMETER_SCHEMA = JSON.stringify({
