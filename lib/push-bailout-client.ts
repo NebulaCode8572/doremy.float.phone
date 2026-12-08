@@ -630,6 +630,7 @@ export async function armTimedWakeBailout(schedule: TimedWakeSchedule): Promise<
                         dailyLimit: loadProactiveMessageSettings().dailyLimit,
                         minIntervalHours: loadProactiveMessageSettings().minIntervalHours,
                         maxConsecutiveNoReply: loadProactiveMessageSettings().maxConsecutiveNoReply,
+                        quietHours: loadPushQuietHours(),
                     },
                 } : {}),
             },
