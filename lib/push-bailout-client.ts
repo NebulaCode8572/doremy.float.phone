@@ -11,6 +11,7 @@ import { isCallActiveForSession } from "./call-session-store";
 import { buildProviderRequest, toLlmRequestMessages, type LlmRequestPayload } from "./llm-provider-adapter";
 import { loadChatMessagesAsync, loadChatSessions, loadFollowUpSchedule, type ChatMessage, type ChatSession } from "./chat-storage";
 import { hasAccountPushSubscription, isShellEnvironment, isWithinPushQuietHours, loadPushQuietHours, peekAccountPushSubscribed } from "./push-client";
+import { loadProactiveMessageSettings } from "./proactive-message-settings";
 import { isPersonalPushCloudActive, pushJobsFetch } from "./personal-push-cloud";
 import {
     buildOfflineShortcutContinuation,
@@ -480,6 +481,10 @@ function buildQuietWindowMeta(): { startMin: number; endMin: number; tzOffsetMin
 /** 冷场重连兜底：按「用户最后一条消息 + 间隔」预约服务端触发；
  *  服务端触发一次后会自动排下一发（连发上限内），用户回复后客户端重挂新周期。 */
 export async function armIdleReconnectBailout(rule: IdleReconnectRule): Promise<BailoutArmResult> {
+    if (loadProactiveMessageSettings().mode === "autonomous") {
+        await cancelBailoutPrefix(`idle:${rule.id}:`);
+        return { ok: false, reason: "当前使用 AI 自主选择模式，已暂停定时冷场重连" };
+    }
     if (!bailoutEnabled()) return { ok: false, reason: "当前环境不支持服务端离线预约" };
     try {
         if (!(await hasAccountPushSubscription())) return { ok: false, reason: "当前账号没有可用的离线推送订阅" };
