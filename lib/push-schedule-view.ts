@@ -72,6 +72,7 @@ type Described = {
  *   reply:<sessionId>               回复兜底（发消息时挂的）
  *   idle:<ruleId>:<第几次>[+]       冷场重连，`+` 是服务端续排的那一发
  *   timedwake:<排期id>              定时主动联系
+ *   autonomous:<会话>:<用户消息时刻>:<排期id>  AI 自主联系
  *   periodcare:<角色id>:<周期键>    经期关怀
  *   bridge:scan:<用户id>            现实桥扫描（系统）
  * 认不出的一律按「未识别」展示原文，绝不猜——猜错会让用户删掉不该删的东西。
@@ -121,6 +122,20 @@ function describeTriggerKey(triggerKey: string): Described {
       sessionId: rule?.sessionId ?? "",
       characterName: rule ? characterNameFor(rule.characterId) : (ruleId ? "（规则已删除）" : ""),
       label: `冷场重连${suffix}`,
+      system: false,
+    };
+  }
+  if (key.startsWith("autonomous:")) {
+    const parts = key.slice("autonomous:".length).split(":");
+    let sessionId = parts[0] || "";
+    try { sessionId = decodeURIComponent(sessionId); } catch { /* keep encoded value for display */ }
+    const schedule = loadTimedWakeSchedules().find(item => item.triggerKey === key);
+    const resolved = resolveSession(sessionId);
+    return {
+      characterId: schedule?.characterId ?? resolved.characterId,
+      sessionId,
+      characterName: schedule ? characterNameFor(schedule.characterId) : resolved.name,
+      label: "AI 自主联系",
       system: false,
     };
   }
