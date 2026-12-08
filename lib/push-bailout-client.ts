@@ -944,6 +944,24 @@ export async function fetchScheduledJobs(): Promise<{
     return { ok: true, jobs };
 }
 
+/** 查询单条预约的最终状态；自主唤醒用它区分「云端已执行/主动限流」与「云端没接手」。 */
+export async function fetchScheduledJobStatus(triggerKey: string): Promise<{
+    ok: boolean;
+    job?: { status: string; result_note: string | null } | null;
+    error?: string;
+}> {
+    if (!bailoutEnabled()) return { ok: false, error: "当前环境不支持服务端离线预约" };
+    const response = await pushJobsFetch({ method: "GET" }, { triggerKey }).catch(() => null);
+    if (!response) return { ok: false, error: "请求没有发出去（网络异常）。" };
+    const data = await response.json().catch(() => ({})) as {
+        ok?: boolean;
+        job?: { status: string; result_note: string | null } | null;
+        error?: string;
+    };
+    if (!response.ok || data.ok !== true) return { ok: false, error: data.error || `HTTP ${response.status}` };
+    return { ok: true, job: data.job ?? null };
+}
+
 /**
  * 删掉一条服务端预约（精确键）。
  *
