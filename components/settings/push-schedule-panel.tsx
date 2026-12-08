@@ -50,6 +50,9 @@ export function PushSchedulePanel() {
         const next = { ...proactiveSettings, mode };
         saveProactiveMessageSettings(next);
         setProactiveSettings(next);
+        if (mode === "scheduled") {
+            void import("@/lib/timed-wake-storage").then(module => module.clearAutonomousTimedWakeSchedules()).catch(() => undefined);
+        }
     };
 
     const reload = useCallback(async () => {
