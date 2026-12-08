@@ -1620,6 +1620,11 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
         }
     }
 
+    // 用户发来新消息后，旧的「稍后主动联系」约定已失去前提；本地与云端排期一起撤销。
+    if (newMsg.role === "user" && typeof window !== "undefined") {
+        void import("./timed-wake-storage").then(module => module.clearTimedWakeSchedule(newMsg.sessionId)).catch(() => undefined);
+    }
+
     _messagesCache.push(newMsg);
     const persistedOrder = getStableMessageOrder(newMsg);
     if (persistedOrder !== null) _sessionNextOrderCache.set(newMsg.sessionId, persistedOrder + 1);
