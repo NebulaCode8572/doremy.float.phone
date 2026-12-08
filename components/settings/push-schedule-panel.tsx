@@ -135,7 +135,7 @@ export function PushSchedulePanel() {
                     </button>
                 </div>
                 {proactiveSettings.mode === "autonomous" && (
-                    <p className="text-[calc(11px*var(--app-text-scale,1))] leading-relaxed text-gray-500">频率保护：每天最多 {proactiveSettings.dailyLimit} 条，全账号两条至少间隔 {proactiveSettings.minIntervalHours} 小时；同一聊天在你未回复前最多连续联系 {proactiveSettings.maxConsecutiveNoReply} 次。AI 可以选择不安排。</p>
+                    <p className="text-[calc(11px*var(--app-text-scale,1))] leading-relaxed text-gray-500">频率保护：每天最多 {proactiveSettings.dailyLimit} 条，全账号两条至少间隔 {proactiveSettings.minIntervalHours} 小时；同一聊天在你未回复前最多连续联系 {proactiveSettings.maxConsecutiveNoReply} 次。AI 可以选择不安排。还需要在「工具箱」中启用「稍后主动联系」能力。</p>
                 )}
             </section>
             <div className="flex items-center justify-between gap-2">
