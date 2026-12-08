@@ -51,7 +51,10 @@ export function PushSchedulePanel() {
         saveProactiveMessageSettings(next);
         setProactiveSettings(next);
         if (mode === "scheduled") {
-            void import("@/lib/timed-wake-storage").then(module => module.clearAutonomousTimedWakeSchedules()).catch(() => undefined);
+            void Promise.all([import("@/lib/timed-wake-storage"), import("@/lib/push-bailout-client")]).then(([timedWake, push]) => {
+                timedWake.clearAutonomousTimedWakeSchedules();
+                void push.cancelBailoutPrefix("autonomous:");
+            }).catch(() => undefined);
         }
     };
 
