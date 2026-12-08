@@ -91,6 +91,15 @@ export async function GET(request: Request) {
     if (!account) {
       return NextResponse.json({ ok: false, error: "未登录。" }, { status: 401 });
     }
+    const requestedTriggerKey = cleanAccountText(new URL(request.url).searchParams.get("triggerKey"), 200);
+    if (requestedTriggerKey) {
+      const statusResult = await supabaseRestFetch<Array<{ status: string; result_note: string | null }>>(
+        `push_jobs?user_id=eq.${encodeSupabaseFilter(account.id)}&trigger_key=eq.${encodeSupabaseFilter(requestedTriggerKey)}`
+        + "&select=status,result_note&limit=1",
+      );
+      if (!statusResult.ok) return NextResponse.json({ ok: false, error: statusResult.error }, { status: 500 });
+      return NextResponse.json({ ok: true, job: statusResult.data[0] ?? null });
+    }
     const result = await supabaseRestFetch<Array<{ trigger_key: string; kind: string; execute_at: string; status: string }>>(
       `push_jobs?user_id=eq.${encodeSupabaseFilter(account.id)}&status=in.(pending,running)`
       + "&select=trigger_key,kind,execute_at,status&order=execute_at.asc&limit=200",
