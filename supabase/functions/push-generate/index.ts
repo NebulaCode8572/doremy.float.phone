@@ -292,7 +292,7 @@ function dailyAlarmOccurrence(nowMs: number, localTime: string, timeZone: string
   return { fireAt, dateKey };
 }
 // ── 主流程 ──
-type JobRow = { id: string; user_id: string; trigger_key: string; kind: string; payload: EncryptedPayload };
+type JobRow = { id: string; user_id: string; trigger_key: string; kind: string; payload: EncryptedPayload; execute_at?: string; status?: string };
 type SubscriptionRow = { endpoint: string; p256dh: string; auth: string };
 type JobPayload = {
   request: { url: string; headers: Record<string, string>; body: Record<string, unknown>; providerKind: ProviderKind };
@@ -555,6 +555,80 @@ Deno.serve(async (req: Request) => {
       return;
     }
     const payload = JSON.parse(await decryptPayload(job.payload, payloadKey)) as JobPayload;
+
+    // AI 自主主动消息的最终频控：即使手机离线、或另一台设备同时创建了排期，
+    // 云端仍按同一账号的 push_jobs 记录做最后一道门控。
+    const autonomousMeta = payload.merge?.autonomousProactive as {
+      userMessageAt?: number;
+      timezoneOffsetMin?: number;
+      dailyLimit?: number;
+      minIntervalHours?: number;
+      maxConsecutiveNoReply?: number;
+    } | undefined;
+    if (job.trigger_key.startsWith("autonomous:")) {
+      const suppress = async (note: string) => {
+        await rest(`push_jobs?id=eq.${encodeURIComponent(job.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: "cancelled", result_note: note.slice(0, 300), updated_at: new Date().toISOString() }),
+        }).catch(() => undefined);
+      };
+      const executeAt = Date.parse(job.execute_at || "");
+      if (!autonomousMeta || !Number.isFinite(executeAt) || typeof autonomousMeta.userMessageAt !== "number") {
+        await suppress("autonomous pacing metadata missing; suppressed");
+        return;
+      }
+
+      const timezoneOffsetMin = Math.max(-720, Math.min(840, Number(autonomousMeta.timezoneOffsetMin) || 0));
+      const dailyLimit = Math.max(1, Math.min(10, Math.round(Number(autonomousMeta.dailyLimit) || 3)));
+      const minIntervalMs = Math.max(1, Math.min(24, Number(autonomousMeta.minIntervalHours) || 4)) * 60 * 60 * 1000;
+      const maxConsecutive = Math.max(1, Math.min(5, Math.round(Number(autonomousMeta.maxConsecutiveNoReply) || 2)));
+      const localDateKey = (at: number) => {
+        const date = new Date(at + timezoneOffsetMin * 60_000);
+        return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+      };
+
+      const activityResponse = await rest(
+        `push_jobs?user_id=eq.${encodeURIComponent(job.user_id)}`
+        + `&trigger_key=like.${encodeURIComponent("autonomous:%")}`
+        + "&status=in.(pending,running,done)"
+        + "&select=id,trigger_key,execute_at,status&order=execute_at.asc&limit=500",
+      ).catch(() => null);
+      if (!activityResponse || !activityResponse.ok) {
+        await suppress("autonomous pacing lookup unavailable; suppressed safely");
+        return;
+      }
+      const activityRows = await activityResponse.json().catch(() => []) as Array<{
+        id: string; trigger_key: string; execute_at: string; status: string;
+      }>;
+      if (!activityRows.some(row => row.id === job.id)) {
+        activityRows.push({ id: job.id, trigger_key: job.trigger_key, execute_at: job.execute_at || "", status: "running" });
+      }
+      const sortedRows = activityRows
+        .map(row => ({ ...row, at: Date.parse(row.execute_at) }))
+        .filter(row => Number.isFinite(row.at))
+        .sort((a, b) => a.at - b.at);
+      const sameDayRows = sortedRows.filter(row => localDateKey(row.at) === localDateKey(executeAt));
+      const dailyRank = sameDayRows.findIndex(row => row.id === job.id);
+      const sessionPrefix = job.trigger_key.split(":").slice(0, 3).join(":") + ":";
+      const sameConversationRows = sortedRows.filter(row => row.trigger_key.startsWith(sessionPrefix));
+      const conversationRank = sameConversationRows.findIndex(row => row.id === job.id);
+      const hasTooCloseEarlierJob = sortedRows.some(row =>
+        row.id !== job.id && row.at < executeAt && executeAt - row.at < minIntervalMs,
+      );
+      if (dailyRank < 0 || dailyRank >= dailyLimit) {
+        await suppress(`autonomous daily cap reached (${dailyLimit}); later task suppressed`);
+        return;
+      }
+      if (conversationRank < 0 || conversationRank >= maxConsecutive) {
+        await suppress(`autonomous no-reply cap reached (${maxConsecutive}); later task suppressed`);
+        return;
+      }
+      if (hasTooCloseEarlierJob) {
+        await suppress(`autonomous minimum interval not met (${Math.round(minIntervalMs / 3600000)}h); task suppressed`);
+        return;
+      }
+    }
+
     let shortcutStoragePath = "";
 
     // Arm tomorrow before generation so a provider failure does not erase recurrence.
