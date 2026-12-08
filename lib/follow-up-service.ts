@@ -49,6 +49,7 @@ import {
     removeTimedWakeSchedule,
     type TimedWakeSchedule,
 } from "./timed-wake-storage";
+import { cancelAutonomousProactiveMessage, markAutonomousProactiveMessageSent } from "./proactive-message-settings";
 import {
     getMenstrualPeriodCareEvent,
     hasMenstrualPeriodCareTriggered,
@@ -697,14 +698,17 @@ async function fireIdleReconnect(rule: IdleReconnectRule, lastUserAt: number) {
 
 async function fireTimedWake(sched: TimedWakeSchedule) {
     timedWakeFiringSet.add(sched.id);
-    removeTimedWakeSchedule(sched.id);
+    removeTimedWakeSchedule(sched.id, { preserveAutonomyReservation: true });
     // 本地接手触发：撤销服务端兜底预约（生成中被杀由发送保险单接管）
     cancelBailoutKey(`timedwake:${sched.id}`);
 
     try {
         const sessions = loadChatSessions();
         const session = sessions.find(s => s.id === sched.sessionId);
-        if (!session || session.contactId !== sched.characterId) return;
+        if (!session || session.contactId !== sched.characterId) {
+            cancelAutonomousProactiveMessage(sched.autonomyReservationId);
+            return;
+        }
 
         const latestMessages = await loadChatMessagesAsync(session.id);
         const elapsedMinutes = resolveTimedWakeElapsedMinutes(sched, latestMessages, Date.now());
@@ -716,6 +720,7 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
             .then(m => m.consumeServerOutbox({ force: true }))
             .catch(() => undefined);
         if ((await loadChatMessagesAsync(session.id)).filter(m => m.role === "assistant").length > assistantBeforeWake) {
+            markAutonomousProactiveMessageSent(sched.autonomyReservationId);
             window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
             return;
         }
@@ -725,7 +730,7 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
         window.dispatchEvent(new CustomEvent("followup-started", { detail: { sessionId: session.id } }));
 
         // 用户创建的定时只提供沉默时长语境；角色工具约的保留"你当时想着"视角。
-        const wakeTag = sched.source === "user" ? "user_timed_wake" : "timed_wake";
+        const wakeTag = sched.source === "user" ? "user_timed_wake" : sched.source === "ai" ? "ai_autonomous_wake" : "timed_wake";
         const rounds = await generateBackgroundCompletionRounds(
             session,
             latestMessages,
@@ -751,11 +756,15 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
         console.log(`[TimedWake] Result: hasVisible=${hasVisible}`);
 
         if (hasVisible) {
+            markAutonomousProactiveMessageSent(sched.autonomyReservationId);
             scheduleFollowUp(session.id, 0, stateValues);
+        } else {
+            cancelAutonomousProactiveMessage(sched.autonomyReservationId);
         }
 
         window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
     } catch (error: any) {
+        cancelAutonomousProactiveMessage(sched.autonomyReservationId);
         console.error("[TimedWake] Error:", error);
         const failureLabel = sched.source === "user" ? "定时主动消息" : "稍后主动联系";
         pushChatMessage({
