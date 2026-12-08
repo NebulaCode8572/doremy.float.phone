@@ -1622,9 +1622,10 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
 
     // 用户发来新消息后，旧的「稍后主动联系」约定已失去前提；本地与云端排期一起撤销。
     if (newMsg.role === "user" && typeof window !== "undefined") {
-        void Promise.all([import("./timed-wake-storage"), import("./proactive-message-settings")]).then(([timedWake, proactive]) => {
+        void Promise.all([import("./timed-wake-storage"), import("./proactive-message-settings"), import("./push-bailout-client")]).then(([timedWake, proactive, push]) => {
             timedWake.clearTimedWakeSchedule(newMsg.sessionId);
             proactive.cancelAutonomousProactiveMessagesForSession(newMsg.sessionId);
+            void push.cancelBailoutPrefix(`autonomous:${encodeURIComponent(newMsg.sessionId)}:`);
         }).catch(() => undefined);
     }
 
