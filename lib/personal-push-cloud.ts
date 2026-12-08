@@ -127,7 +127,7 @@ export async function setPersonalPushCloudScheduled(enabled: boolean): Promise<v
   }
 }
 
-export function pushJobsFetch(init: RequestInit): Promise<Response> {
+export function pushJobsFetch(init: RequestInit, params?: Record<string, string>): Promise<Response> {
   // 壳环境一律走站点任务接口，**不走个人云网关**。
   //
   // 原因是一处无法在客户端弥合的身份错配：个人云网关把任务一律挂在
@@ -139,10 +139,12 @@ export function pushJobsFetch(init: RequestInit): Promise<Response> {
   // 与壳订阅同库同键，push-generate 按 job.user_id 查订阅、发频道全都正确
   // （自部署下站点与个人云共用同一个 Supabase 项目，cron 会照常捞取）。
   if (isShellEnvironment()) {
-    return fetch("/api/push/jobs", { ...init, credentials: "include" });
+    const query = params ? `?${new URLSearchParams(params).toString()}` : "";
+    return fetch(`/api/push/jobs${query}`, { ...init, credentials: "include" });
   }
-  if (isPersonalPushCloudActive()) return personalPushFetch("jobs", init);
-  return fetch("/api/push/jobs", { ...init, credentials: "include" });
+  if (isPersonalPushCloudActive()) return personalPushFetch("jobs", init, params);
+  const query = params ? `?${new URLSearchParams(params).toString()}` : "";
+  return fetch(`/api/push/jobs${query}`, { ...init, credentials: "include" });
 }
 
 function wait(ms: number): Promise<void> {
