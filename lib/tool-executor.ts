@@ -3520,6 +3520,9 @@ async function executeTimedWakeTool(call: ToolCall, context?: ToolExecutionConte
         };
     }
 
+    const delayMinutes = numberArg(call.args.delayMinutes ?? call.args.delay_minutes, 1, 10080, 15);
+    const now = Date.now();
+    const fireAt = now + delayMinutes * 60 * 1000;
     const proactiveSettings = loadProactiveMessageSettings();
     let autonomyReservationId: string | undefined;
     let scheduleSource: "tool" | "ai" = "tool";
@@ -3530,7 +3533,7 @@ async function executeTimedWakeTool(call: ToolCall, context?: ToolExecutionConte
         if (!Number.isFinite(userMessageAt)) {
             return { name: "稍后主动联系", success: false, error: "找不到最近一条用户消息，暂时不能安排自主联系" };
         }
-        const reservation = reserveAutonomousProactiveMessage({ sessionId: context.sessionId, userMessageAt });
+        const reservation = reserveAutonomousProactiveMessage({ sessionId: context.sessionId, userMessageAt, fireAt });
         if (!reservation.ok) {
             return { name: "稍后主动联系", success: false, error: reservation.reason, userNotice: reservation.reason };
         }
@@ -3538,14 +3541,12 @@ async function executeTimedWakeTool(call: ToolCall, context?: ToolExecutionConte
         scheduleSource = "ai";
     }
 
-    const delayMinutes = numberArg(call.args.delayMinutes ?? call.args.delay_minutes, 1, 10080, 15);
-    const now = Date.now();
     const schedule = {
         id: makeTimedWakeId(context.sessionId),
         sessionId: context.sessionId,
         characterId: context.characterId,
         createdAt: now,
-        fireAt: now + delayMinutes * 60 * 1000,
+        fireAt,
         delayMinutes,
         intent,
         source: scheduleSource,
