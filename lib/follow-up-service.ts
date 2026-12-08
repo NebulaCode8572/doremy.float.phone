@@ -755,6 +755,7 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
                 appTags: ["chat", "text", wakeTag],
                 timedWakeElapsedMinutes: elapsedMinutes,
                 timedWakeIntent: sched.intent,
+                ...(sched.source === "ai" ? { ephemeralSystemNote: "这是你在 AI 自主选择模式中自行安排的一次主动联系唤醒。请重新检查最新聊天记录：如果用户已经回复、上下文已变化、现在不合适，或没有自然具体的话题，就选择静默，不要为了完成排期硬发消息。若仍合适，围绕你当时的联系意图自然开启简短交流；不要提及系统任务或排期。" } : {}),
             },
         );
 
