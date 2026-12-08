@@ -18,6 +18,7 @@ import {
 } from "@/lib/push-bailout-client";
 import { isPersonalPushCloudActive } from "@/lib/personal-push-cloud";
 import { describeScheduledJobs, type ScheduledJobRow } from "@/lib/push-schedule-view";
+import { loadProactiveMessageSettings, saveProactiveMessageSettings, type ProactiveMessageSettings } from "@/lib/proactive-message-settings";
 
 /** 触发时刻：绝对时间 + 相对剩余，两者都要——前者用来对表，后者用来判断急不急。 */
 function fmtWhen(atMs: number): string {
@@ -41,6 +42,13 @@ export function PushSchedulePanel() {
     // 挂载时算好的快照，而用户完全可能「先打开这个页面、再去上面部署」，
     // 那一刻父组件的值还是旧的，面板就会一直显示「未启用」。
     const [cloudActive, setCloudActive] = useState(true);
+    const [proactiveSettings, setProactiveSettings] = useState<ProactiveMessageSettings>(() => loadProactiveMessageSettings());
+
+    const changeProactiveMode = (mode: ProactiveMessageSettings["mode"]) => {
+        const next = { ...proactiveSettings, mode };
+        saveProactiveMessageSettings(next);
+        setProactiveSettings(next);
+    };
 
     const reload = useCallback(async () => {
         setLoading(true);
@@ -111,6 +119,25 @@ export function PushSchedulePanel() {
 
     return (
         <div className="flex flex-col gap-3 rounded-[16px] bg-black/[0.03] p-3.5">
+            <section className="flex flex-col gap-2 rounded-[12px] bg-white/70 p-3">
+                <div className="flex flex-col">
+                    <span className="menu-label">主动联系模式</span>
+                    <span className="menu-desc !mt-0">选择角色主动联系你的决策方式。此设置保存在本机。</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                    <button type="button" onClick={() => changeProactiveMode("scheduled")} aria-pressed={proactiveSettings.mode === "scheduled"} className={`rounded-[10px] border px-3 py-2 text-left text-[calc(13px*var(--app-text-scale,1))] font-semibold transition ${proactiveSettings.mode === "scheduled" ? "border-blue-500 bg-blue-500/10 text-blue-700" : "border-black/10 bg-white text-gray-600"}`}>
+                        定时主动
+                        <span className="mt-1 block text-[calc(11px*var(--app-text-scale,1))] font-normal opacity-75">沿用现有定时与规则触发</span>
+                    </button>
+                    <button type="button" onClick={() => changeProactiveMode("autonomous")} aria-pressed={proactiveSettings.mode === "autonomous"} className={`rounded-[10px] border px-3 py-2 text-left text-[calc(13px*var(--app-text-scale,1))] font-semibold transition ${proactiveSettings.mode === "autonomous" ? "border-blue-500 bg-blue-500/10 text-blue-700" : "border-black/10 bg-white text-gray-600"}`}>
+                        AI 自主选择
+                        <span className="mt-1 block text-[calc(11px*var(--app-text-scale,1))] font-normal opacity-75">角色自行判断是否以及何时联系</span>
+                    </button>
+                </div>
+                {proactiveSettings.mode === "autonomous" && (
+                    <p className="text-[calc(11px*var(--app-text-scale,1))] leading-relaxed text-gray-500">频率保护：每天最多 {proactiveSettings.dailyLimit} 条，全账号两条至少间隔 {proactiveSettings.minIntervalHours} 小时；同一聊天在你未回复前最多连续联系 {proactiveSettings.maxConsecutiveNoReply} 次。AI 可以选择不安排。</p>
+                )}
+            </section>
             <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-col">
                     <span className="menu-label">主动消息排期</span>
