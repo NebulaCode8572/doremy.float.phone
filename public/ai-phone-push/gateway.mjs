@@ -627,6 +627,14 @@ Deno.serve(async (request: Request) => {
       // 这是「删了规则还在发」唯一能查清的地方：服务端可能挂着本地根本
       // 不知道的任务（idleRepeat 自己续排的 `+` 后缀链）。
       if (request.method === "GET") {
+        const requestedTriggerKey = cleanText(new URL(request.url).searchParams.get("triggerKey"), 200);
+        if (requestedTriggerKey) {
+          const rows = await readJson<Array<{ status: string; result_note: string | null }>>(await rest(
+            `push_jobs?user_id=eq.${OWNER_ID}&trigger_key=eq.${encodeURIComponent(requestedTriggerKey)}`
+            + "&select=status,result_note&limit=1",
+          ));
+          return json({ ok: true, job: rows[0] ?? null });
+        }
         const rows = await readJson<Array<{ trigger_key: string; kind: string; execute_at: string; status: string }>>(await rest(
           `push_jobs?user_id=eq.${OWNER_ID}&status=in.(pending,running)`
           + "&select=trigger_key,kind,execute_at,status&order=execute_at.asc&limit=200",
