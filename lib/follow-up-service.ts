@@ -717,7 +717,7 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
     timedWakeFiringSet.add(sched.id);
     removeTimedWakeSchedule(sched.id, { preserveAutonomyReservation: true });
     // 本地接手触发：撤销服务端兜底预约（生成中被杀由发送保险单接管）
-    cancelBailoutKey(`timedwake:${sched.id}`);
+    cancelBailoutKey(sched.triggerKey || `timedwake:${sched.id}`);
 
     try {
         const sessions = loadChatSessions();
