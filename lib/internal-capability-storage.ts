@@ -1463,7 +1463,7 @@ const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
     {
         id: TIMED_WAKE_CAPABILITY_ID,
         name: "稍后主动联系",
-        description: "让角色安排稍后的主动联系：可选择到点后由角色决定发消息，或明确安排一次语音来电；两种任务独立排期。",
+        description: "执行稍后主动联系约定：定时主动模式下响应用户明确要求或双方约定；AI 自主选择模式下可自行判断是否以及何时安排消息。主动语音来电仍使用独立动作。",
         enabled: false,
         mode: "auto",
         createdAt: 0,
