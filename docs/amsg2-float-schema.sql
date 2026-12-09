@@ -164,3 +164,97 @@ revoke all on function public.amsg2_create_task(text,text,text,text,timestamptz,
 revoke all on function public.amsg2_claim_due_tasks(integer) from public, anon, authenticated;
 grant execute on function public.amsg2_create_task(text,text,text,text,timestamptz,text,text) to service_role;
 grant execute on function public.amsg2_claim_due_tasks(integer) to service_role;
+
+
+-- Complete a generated message and persist it to the AMSG2-only outbox in one
+-- transaction. A notification/broadcast is deliberately not part of this function.
+create or replace function public.amsg2_complete_task(
+  p_task_id text,
+  p_raw_text text,
+  p_outbox_id text
+) returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_task public.amsg2_tasks;
+  v_active text;
+begin
+  select * into v_task from public.amsg2_tasks
+    where id = p_task_id for update;
+  if not found or v_task.status <> 'running' then
+    return false;
+  end if;
+
+  select active_engine into v_active from public.amsg2_user_settings
+    where user_id = v_task.user_id for update;
+  if v_active is distinct from 'amsg2' then
+    update public.amsg2_tasks
+      set status = 'cancelled', result_note = 'AMSG2 disabled before delivery', updated_at = now()
+      where id = p_task_id;
+    return false;
+  end if;
+
+  if length(trim(coalesce(p_raw_text, ''))) = 0 then
+    update public.amsg2_tasks
+      set status = 'failed', result_note = 'Empty generated message', updated_at = now()
+      where id = p_task_id;
+    return false;
+  end if;
+
+  insert into public.amsg2_outbox (id, user_id, task_id, session_id, raw_text, meta)
+  values (
+    p_outbox_id, v_task.user_id, v_task.id, v_task.session_id,
+    p_raw_text,
+    jsonb_build_object(
+      'engine', 'amsg2',
+      'announce_mode', v_task.announce_mode,
+      'character_id', v_task.character_id
+    )
+  )
+  on conflict (id) do nothing;
+
+  update public.amsg2_tasks
+    set status = 'done', result_note = 'generated and persisted to AMSG2 outbox', updated_at = now()
+    where id = p_task_id;
+  return true;
+end;
+$$;
+
+-- Engine switching is a single server-side operation. Pending AMSG2 work is cancelled
+-- when switching away; the legacy queue is not touched by this RPC.
+create or replace function public.amsg2_set_active_engine(
+  p_user_id text,
+  p_engine text
+) returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_engine text;
+begin
+  if p_engine not in ('legacy', 'amsg2') then
+    raise exception 'Invalid proactive engine';
+  end if;
+
+  insert into public.amsg2_user_settings (user_id, active_engine)
+  values (p_user_id, p_engine)
+  on conflict (user_id) do update
+    set active_engine = excluded.active_engine, updated_at = now()
+  returning active_engine into v_engine;
+
+  if v_engine = 'legacy' then
+    update public.amsg2_tasks
+      set status = 'cancelled', result_note = 'AMSG2 disabled by engine switch', updated_at = now()
+      where user_id = p_user_id and status in ('pending', 'running');
+  end if;
+  return v_engine;
+end;
+$$;
+
+revoke all on function public.amsg2_complete_task(text,text,text) from public, anon, authenticated;
+revoke all on function public.amsg2_set_active_engine(text,text) from public, anon, authenticated;
+grant execute on function public.amsg2_complete_task(text,text,text) to service_role;
+grant execute on function public.amsg2_set_active_engine(text,text) to service_role;
