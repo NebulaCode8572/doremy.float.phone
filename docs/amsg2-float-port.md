@@ -65,7 +65,18 @@ is SullyOS AMSG2 source, especially:
 
 ## Current implementation status
 
-- Added the isolated AMSG2 table schema draft in `docs/amsg2-float-schema.sql`.
+- Added the isolated AMSG2 table schema draft in `docs/amsg2-float-schema.sql`, including
+  a server-side `active_engine` lock (`legacy` / `amsg2`).
 - Added AMSG2-only TypeScript contracts in `lib/amsg2-types.ts`.
+- Added a local engine discriminator to `ProactiveMessageSettings`; old installations
+  default to `legacy`.
+- Added the first legacy-side guards: the old timed-wake tool, timed-wake bailout, idle
+  reconnect bailout, and autonomous reservation path refuse to create legacy work when
+  the selected engine is not `legacy`.
+- Added a settings-panel selector showing the two independent lines. AMSG2 remains
+  disabled in the UI until its isolated cloud API, fire runner, and inbox are deployed.
+- The old legacy strategy choice (`scheduled` / `autonomous`) remains nested under the
+  legacy line; it is not presented as the old-vs-new engine selector.
 - No production schema has been applied, no Edge Function has been deployed, and no
-  client tool or mode selector has been switched over yet.
+  AMSG2 tool is exposed yet. The AMSG2 engine must not be enabled until server-side
+  mode enforcement and the independent fire/delivery path are complete.
