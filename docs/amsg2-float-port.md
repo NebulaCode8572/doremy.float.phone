@@ -78,7 +78,8 @@ is SullyOS AMSG2 source, especially:
   disabled in the UI until its isolated cloud API, fire runner, and inbox are deployed.
 - The old legacy strategy choice (`scheduled` / `autonomous`) remains nested under the
   legacy line; it is not presented as the old-vs-new engine selector.
-- The fire-pack helper is not yet wired into the chat lifecycle or cloud upload. The normal prompt builder currently injects some time-sensitive context before returning; the integration must explicitly separate those dynamic sections before treating its output as a reusable template.
+- Added isolated SQL RPC contracts for server-checked task creation (requires a current fire pack and active AMSG2 lock), atomic due-task claiming, transactional task completion plus AMSG2 outbox insertion, and switching the server-side engine lock. Switching to legacy cancels only pending/running AMSG2 tasks; it never touches legacy records.
+- The fire-pack helper is not yet wired into the chat lifecycle or cloud upload. The normal prompt builder currently injects time context and other runtime sections before returning; integration must explicitly separate dynamic sections before treating its output as a reusable template. SullyOS also encrypts client-state uploads through its crypto bridge; Float needs to use its own authenticated encryption/credential path rather than uploading plaintext or copying SullyOS's private implementation.
 - No production schema has been applied, no Edge Function has been deployed, and no
   AMSG2 tool is exposed yet. The AMSG2 engine must not be enabled until server-side
   mode enforcement and the independent fire/delivery path are complete.
