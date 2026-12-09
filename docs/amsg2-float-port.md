@@ -68,6 +68,7 @@ is SullyOS AMSG2 source, especially:
 - Added the isolated AMSG2 table schema draft in `docs/amsg2-float-schema.sql`, including
   a server-side `active_engine` lock (`legacy` / `amsg2`).
 - Added AMSG2-only TypeScript contracts in `lib/amsg2-types.ts`.
+- Added `lib/amsg2-fire-pack.ts`: a runtime-neutral structured prompt pack and fire-time renderer with dynamic clock, elapsed-time, and task-instruction slots. It consumes messages from Float's existing prompt builder rather than rebuilding character/worldbook/memory rules in a parallel implementation.
 - Added a local engine discriminator to `ProactiveMessageSettings`; old installations
   default to `legacy`.
 - Added the first legacy-side guards: the old timed-wake tool, timed-wake bailout, idle
@@ -77,6 +78,7 @@ is SullyOS AMSG2 source, especially:
   disabled in the UI until its isolated cloud API, fire runner, and inbox are deployed.
 - The old legacy strategy choice (`scheduled` / `autonomous`) remains nested under the
   legacy line; it is not presented as the old-vs-new engine selector.
+- The fire-pack helper is not yet wired into the chat lifecycle or cloud upload. The normal prompt builder currently injects some time-sensitive context before returning; the integration must explicitly separate those dynamic sections before treating its output as a reusable template.
 - No production schema has been applied, no Edge Function has been deployed, and no
   AMSG2 tool is exposed yet. The AMSG2 engine must not be enabled until server-side
   mode enforcement and the independent fire/delivery path are complete.
