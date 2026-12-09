@@ -105,6 +105,7 @@ export function reserveAutonomousProactiveMessage(input: {
     now?: number;
 }): { ok: true; reservationId: string } | { ok: false; reason: string } {
     const settings = loadProactiveMessageSettings();
+    if (settings.engine !== "legacy") return { ok: false, reason: "当前启用的是新版主动联系线路，旧版自主预约已停用" };
     if (settings.mode !== "autonomous") return { ok: false, reason: "当前未启用 AI 自主选择模式" };
     const now = input.now ?? Date.now();
     const items = loadActivity().filter(item => item.status !== "cancelled");
