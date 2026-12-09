@@ -543,7 +543,7 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
                         </div>
                         <div className="settings-realtime-section">
                             <h3 className="settings-menu-section-title">Runtime</h3>
-                            <CardGrid items={SETTINGS_MENU.filter(item => item.id === "dailyAlarm").map(makeCardItem)} />
+                            <CardGrid items={SETTINGS_MENU.filter(item => ["dailyAlarm", "pushSchedule"].includes(item.id)).map(makeCardItem)} />
                             <div className="app-card card-featured settings-toggle-card">
                                 <span className="card-icon card-icon-glass">
                                     <GlassIcon name="time-aware" />
