@@ -1,7 +1,7 @@
 // v13：本次升版是为了强制作废旧缓存。
 // 折叠逻辑的修复已进 main，但客户端仍在跑旧 JS —— /_next/static/ 走 cache-first，
 // 旧包会被一直留在 RUNTIME_CACHE 里。升 CACHE_VERSION 会在 activate 时整批清空。
-const CACHE_VERSION = "ai-phone-pwa-v13";
+const CACHE_VERSION = "ai-phone-pwa-v14";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -181,6 +181,13 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (isCacheableRequest(request)) {
-    event.respondWith(cacheFirst(request));
+    // Next.js 构建产物必须优先走网络：导航拿到新 HTML 后，不能再从旧运行时缓存
+    // 取回旧 JS/CSS。网络不可用时 networkFirst 会回退到此前缓存，仍保留离线能力。
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/_next/static/")) {
+      event.respondWith(networkFirst(request));
+    } else {
+      event.respondWith(cacheFirst(request));
+    }
   }
 });
