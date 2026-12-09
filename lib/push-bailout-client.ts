@@ -481,6 +481,10 @@ function buildQuietWindowMeta(): { startMin: number; endMin: number; tzOffsetMin
 /** 冷场重连兜底：按「用户最后一条消息 + 间隔」预约服务端触发；
  *  服务端触发一次后会自动排下一发（连发上限内），用户回复后客户端重挂新周期。 */
 export async function armIdleReconnectBailout(rule: IdleReconnectRule): Promise<BailoutArmResult> {
+    if (loadProactiveMessageSettings().engine !== "legacy") {
+        await cancelBailoutPrefix(`idle:${rule.id}:`);
+        return { ok: false, reason: "新版主动联系线路已启用，旧版冷场任务已停用" };
+    }
     if (loadProactiveMessageSettings().mode === "autonomous") {
         await cancelBailoutPrefix(`idle:${rule.id}:`);
         return { ok: false, reason: "当前使用 AI 自主选择模式，已暂停定时冷场重连" };
@@ -578,6 +582,7 @@ export async function armIdleReconnectBailout(rule: IdleReconnectRule): Promise<
 /** 定时唤醒（稍后主动联系）兜底：创建/刷新时把到点生成预约到服务端。
  *  "已过X分钟"的语境按预定触发时刻精确烤入。 */
 export async function armTimedWakeBailout(schedule: TimedWakeSchedule): Promise<BailoutArmResult> {
+    if (loadProactiveMessageSettings().engine !== "legacy") return { ok: false, reason: "新版主动联系线路已启用，旧版任务不会创建" };
     if (!bailoutEnabled()) return { ok: false, reason: "当前环境不支持服务端离线预约" };
     try {
         if (!(await hasAccountPushSubscription())) return { ok: false, reason: "当前账号没有可用的离线推送订阅" };
