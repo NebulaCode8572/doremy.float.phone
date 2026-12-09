@@ -83,3 +83,84 @@ grant all on public.amsg2_user_settings to service_role;
 grant all on public.amsg2_fire_packs to service_role;
 grant all on public.amsg2_tasks to service_role;
 grant all on public.amsg2_outbox to service_role;
+
+
+-- Atomic AMSG2 task creation. The engine lock is checked server-side so a stale
+-- client cannot enqueue into a disabled line.
+create or replace function public.amsg2_create_task(
+  p_id text,
+  p_user_id text,
+  p_session_id text,
+  p_character_id text,
+  p_fire_at timestamptz,
+  p_intent text,
+  p_announce_mode text default 'silent'
+) returns public.amsg2_tasks
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_settings public.amsg2_user_settings;
+  v_pack public.amsg2_fire_packs;
+  v_task public.amsg2_tasks;
+begin
+  select * into v_settings from public.amsg2_user_settings
+    where user_id = p_user_id for update;
+  if not found or v_settings.active_engine <> 'amsg2' then
+    raise exception 'AMSG2 is not the active proactive engine';
+  end if;
+
+  select * into v_pack from public.amsg2_fire_packs
+    where user_id = p_user_id and session_id = p_session_id;
+  if not found or v_pack.character_id <> p_character_id then
+    raise exception 'A current AMSG2 fire pack is required before scheduling';
+  end if;
+
+  insert into public.amsg2_tasks (
+    id, user_id, session_id, character_id, fire_at, intent,
+    announce_mode, fire_pack_revision
+  ) values (
+    p_id, p_user_id, p_session_id, p_character_id, p_fire_at,
+    left(trim(p_intent), 300),
+    case when p_announce_mode = 'chat_bubble' then 'chat_bubble' else 'silent' end,
+    v_pack.revision
+  ) returning * into v_task;
+
+  return v_task;
+end;
+$$;
+
+-- Claim only due AMSG2 work, atomically, and only while the server-side engine lock
+-- remains on AMSG2. The runner must still re-check the lock immediately before LLM use.
+create or replace function public.amsg2_claim_due_tasks(p_limit integer default 10)
+returns setof public.amsg2_tasks
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  return query
+  with due as (
+    select t.id
+    from public.amsg2_tasks t
+    join public.amsg2_user_settings s on s.user_id = t.user_id
+    where t.status = 'pending'
+      and t.fire_at <= now()
+      and s.active_engine = 'amsg2'
+    order by t.fire_at
+    for update of t skip locked
+    limit greatest(1, least(coalesce(p_limit, 10), 50))
+  )
+  update public.amsg2_tasks t
+    set status = 'running', updated_at = now()
+  from due
+  where t.id = due.id
+  returning t.*;
+end;
+$$;
+
+revoke all on function public.amsg2_create_task(text,text,text,text,timestamptz,text,text) from public, anon, authenticated;
+revoke all on function public.amsg2_claim_due_tasks(integer) from public, anon, authenticated;
+grant execute on function public.amsg2_create_task(text,text,text,text,timestamptz,text,text) to service_role;
+grant execute on function public.amsg2_claim_due_tasks(integer) to service_role;
