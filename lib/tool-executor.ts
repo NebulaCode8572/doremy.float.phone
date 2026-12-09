@@ -3492,6 +3492,14 @@ async function executeMemoryWriteTool(
 
 async function executeTimedWakeTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
     const capability = getInternalCapability(TIMED_WAKE_CAPABILITY_ID);
+    if (loadProactiveMessageSettings().engine !== "legacy") {
+        return {
+            name: "稍后主动联系",
+            success: false,
+            error: "当前启用的是新版主动联系线路，旧版工具已停用",
+            userNotice: "当前启用的是新版主动联系线路，旧版工具已停用",
+        };
+    }
     if (!capability || !capability.enabled || capability.mode === "off") {
         return {
             name: "稍后主动联系",
