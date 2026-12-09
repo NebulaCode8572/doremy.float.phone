@@ -7,8 +7,11 @@ registerKvMigration(PROACTIVE_MESSAGE_SETTINGS_KEY);
 registerKvMigration(PROACTIVE_MESSAGE_ACTIVITY_KEY);
 
 export type ProactiveMessageMode = "scheduled" | "autonomous";
+export type ProactiveMessageEngine = "legacy" | "amsg2";
 
 export type ProactiveMessageSettings = {
+    /** Mutually exclusive execution line. Legacy remains the safe default until AMSG2 is deployed. */
+    engine: ProactiveMessageEngine;
     mode: ProactiveMessageMode;
     /** 0 means unlimited. */
     dailyLimit: number;
@@ -27,6 +30,7 @@ export type AutonomousProactiveActivity = {
 };
 
 const DEFAULT_SETTINGS: ProactiveMessageSettings = {
+    engine: "legacy",
     mode: "scheduled",
     dailyLimit: 0,
     minIntervalHours: 1,
@@ -40,6 +44,7 @@ export function loadProactiveMessageSettings(): ProactiveMessageSettings {
         if (!raw) return { ...DEFAULT_SETTINGS };
         const value = JSON.parse(raw) as Partial<ProactiveMessageSettings>;
         return {
+            engine: value.engine === "amsg2" ? "amsg2" : "legacy",
             mode: value.mode === "autonomous" ? "autonomous" : "scheduled",
             // The user's chosen policy is unlimited per day. Ignore legacy local
             // caps (previously 3/day) so they cannot silently block reservations.
@@ -57,6 +62,7 @@ export function loadProactiveMessageSettings(): ProactiveMessageSettings {
 export function saveProactiveMessageSettings(settings: ProactiveMessageSettings): void {
     if (typeof window === "undefined") return;
     const normalized: ProactiveMessageSettings = {
+        engine: settings.engine === "amsg2" ? "amsg2" : "legacy",
         mode: settings.mode === "autonomous" ? "autonomous" : "scheduled",
         dailyLimit: 0,
         minIntervalHours: 1,
