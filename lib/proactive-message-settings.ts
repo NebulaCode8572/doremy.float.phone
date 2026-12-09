@@ -10,6 +10,7 @@ export type ProactiveMessageMode = "scheduled" | "autonomous";
 
 export type ProactiveMessageSettings = {
     mode: ProactiveMessageMode;
+    /** 0 means unlimited. */
     dailyLimit: number;
     minIntervalHours: number;
     maxConsecutiveNoReply: number;
@@ -27,8 +28,8 @@ export type AutonomousProactiveActivity = {
 
 const DEFAULT_SETTINGS: ProactiveMessageSettings = {
     mode: "scheduled",
-    dailyLimit: 3,
-    minIntervalHours: 4,
+    dailyLimit: 0,
+    minIntervalHours: 1,
     maxConsecutiveNoReply: 2,
 };
 
@@ -40,9 +41,13 @@ export function loadProactiveMessageSettings(): ProactiveMessageSettings {
         const value = JSON.parse(raw) as Partial<ProactiveMessageSettings>;
         return {
             mode: value.mode === "autonomous" ? "autonomous" : "scheduled",
-            dailyLimit: typeof value.dailyLimit === "number" ? Math.max(1, Math.min(10, Math.round(value.dailyLimit))) : DEFAULT_SETTINGS.dailyLimit,
-            minIntervalHours: typeof value.minIntervalHours === "number" ? Math.max(1, Math.min(24, value.minIntervalHours)) : DEFAULT_SETTINGS.minIntervalHours,
-            maxConsecutiveNoReply: typeof value.maxConsecutiveNoReply === "number" ? Math.max(1, Math.min(5, Math.round(value.maxConsecutiveNoReply))) : DEFAULT_SETTINGS.maxConsecutiveNoReply,
+            // The user's chosen policy is unlimited per day. Ignore legacy local
+            // caps (previously 3/day) so they cannot silently block reservations.
+            dailyLimit: 0,
+            minIntervalHours: 1,
+            maxConsecutiveNoReply: typeof value.maxConsecutiveNoReply === "number"
+                ? Math.max(1, Math.min(5, Math.round(value.maxConsecutiveNoReply)))
+                : DEFAULT_SETTINGS.maxConsecutiveNoReply,
         };
     } catch {
         return { ...DEFAULT_SETTINGS };
@@ -53,8 +58,8 @@ export function saveProactiveMessageSettings(settings: ProactiveMessageSettings)
     if (typeof window === "undefined") return;
     const normalized: ProactiveMessageSettings = {
         mode: settings.mode === "autonomous" ? "autonomous" : "scheduled",
-        dailyLimit: Math.max(1, Math.min(10, Math.round(settings.dailyLimit))),
-        minIntervalHours: Math.max(1, Math.min(24, settings.minIntervalHours)),
+        dailyLimit: 0,
+        minIntervalHours: 1,
         maxConsecutiveNoReply: Math.max(1, Math.min(5, Math.round(settings.maxConsecutiveNoReply))),
     };
     kvSet(PROACTIVE_MESSAGE_SETTINGS_KEY, JSON.stringify(normalized));
@@ -98,7 +103,9 @@ export function reserveAutonomousProactiveMessage(input: {
     const now = input.now ?? Date.now();
     const items = loadActivity().filter(item => item.status !== "cancelled");
     const todayCount = items.filter(item => localDateKey(item.sentAt ?? item.fireAt ?? item.scheduledAt) === localDateKey(input.fireAt)).length;
-    if (todayCount >= settings.dailyLimit) return { ok: false, reason: `已达到每天 ${settings.dailyLimit} 条主动消息的上限` };
+    if (settings.dailyLimit > 0 && todayCount >= settings.dailyLimit) {
+        return { ok: false, reason: `已达到每天 ${settings.dailyLimit} 条主动消息的上限` };
+    }
 
     const minGapMs = settings.minIntervalHours * 60 * 60 * 1000;
     const tooClose = items
