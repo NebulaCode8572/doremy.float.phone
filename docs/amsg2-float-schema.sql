@@ -258,3 +258,52 @@ revoke all on function public.amsg2_complete_task(text,text,text) from public, a
 revoke all on function public.amsg2_set_active_engine(text,text) from public, anon, authenticated;
 grant execute on function public.amsg2_complete_task(text,text,text) to service_role;
 grant execute on function public.amsg2_set_active_engine(text,text) to service_role;
+
+
+-- Store a new encrypted Fire Pack revision. The caller is the authenticated Next
+-- server route; user_id is never accepted directly from an untrusted browser.
+create or replace function public.amsg2_put_fire_pack(
+  p_user_id text,
+  p_session_id text,
+  p_character_id text,
+  p_fire_pack jsonb
+) returns bigint
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_revision bigint;
+  v_settings public.amsg2_user_settings;
+begin
+  select * into v_settings from public.amsg2_user_settings
+    where user_id = p_user_id for update;
+  if not found or v_settings.active_engine <> 'amsg2' then
+    raise exception 'AMSG2 is not the active proactive engine';
+  end if;
+
+  if coalesce(p_fire_pack->>'v', '') <> '1'
+     or coalesce(p_fire_pack->>'iv', '') = ''
+     or coalesce(p_fire_pack->>'tag', '') = ''
+     or coalesce(p_fire_pack->>'ct', '') = '' then
+    raise exception 'Invalid encrypted AMSG2 Fire Pack envelope';
+  end if;
+
+  insert into public.amsg2_fire_packs (
+    user_id, session_id, character_id, revision, fire_pack, updated_at
+  ) values (
+    p_user_id, p_session_id, p_character_id, 1, p_fire_pack, now()
+  )
+  on conflict (user_id, session_id) do update
+    set character_id = excluded.character_id,
+        revision = public.amsg2_fire_packs.revision + 1,
+        fire_pack = excluded.fire_pack,
+        updated_at = now()
+  returning revision into v_revision;
+
+  return v_revision;
+end;
+$$;
+
+revoke all on function public.amsg2_put_fire_pack(text,text,text,jsonb) from public, anon, authenticated;
+grant execute on function public.amsg2_put_fire_pack(text,text,text,jsonb) to service_role;
