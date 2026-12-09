@@ -4,11 +4,13 @@ import { cleanAccountText, getCurrentAccount } from "@/lib/server/account-auth";
 import { encryptAmsg2FirePack } from "@/lib/server/amsg2-fire-pack-crypto";
 import { getOrCreatePushPayloadKey } from "@/lib/server/push-service";
 import { formatSupabaseRestError, getSupabaseServerConfig, supabaseRestFetch } from "@/lib/server/supabase-rest";
+import { readLimitedJson } from "@/lib/server/read-limited-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const MAX_PACK_BYTES = 850_000;
+const MAX_REQUEST_BYTES = 900_000;
 
 export async function PUT(request: Request) {
   try {
@@ -18,7 +20,9 @@ export async function PUT(request: Request) {
     const account = await getCurrentAccount(request);
     if (!account) return NextResponse.json({ ok: false, error: "未登录。" }, { status: 401 });
 
-    const body = await request.json().catch(() => ({})) as Record<string, unknown>;
+    const parsed = await readLimitedJson(request, MAX_REQUEST_BYTES);
+    if (!parsed.ok) return NextResponse.json({ ok: false, error: parsed.error }, { status: parsed.status });
+    const body = parsed.value;
     const sessionId = cleanAccountText(body.sessionId, 180);
     const characterId = cleanAccountText(body.characterId, 180);
     const pack = body.pack;
