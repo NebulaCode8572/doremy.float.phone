@@ -25,8 +25,10 @@ is SullyOS AMSG2 source, especially:
 
 1. While the character is chatting, the client builds a versioned context pack from the
    current character configuration, prompt/worldbook context, and recent chat history.
-2. The client uploads the encrypted pack to `amsg2_fire_packs`. A successful response
-   must confirm the stored revision.
+2. The client sends the pack through Float's authenticated app-server endpoint. The server
+   encrypts it with the AMSG2-specific AES-GCM key domain before writing ciphertext to
+   `amsg2_fire_packs`; the response confirms the stored revision. The browser never gets
+   the storage key. This is server-side encryption, distinct from SullyOS client crypto.
 3. The client refreshes the pack after each relevant chat turn while AMSG2 is active.
 4. When the character schedules a message, the client creates an AMSG2 task only after
    the pack upload has succeeded. The task stores the pack revision as an audit hint,
