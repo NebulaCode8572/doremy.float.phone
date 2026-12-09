@@ -8,6 +8,17 @@
 -- The pack must contain only the data needed to reconstruct the character's chat
 -- context and provider request. Never store plaintext provider credentials here.
 
+create table if not exists public.amsg2_user_settings (
+  user_id text primary key,
+  active_engine text not null default 'legacy'
+    check (active_engine in ('legacy', 'amsg2')),
+  daily_limit integer not null default 0 check (daily_limit = 0),
+  min_interval_minutes integer not null default 60 check (min_interval_minutes >= 60),
+  max_consecutive_no_reply integer not null default 2
+    check (max_consecutive_no_reply between 1 and 5),
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists public.amsg2_fire_packs (
   user_id text not null,
   session_id text not null,
@@ -57,15 +68,18 @@ create table if not exists public.amsg2_outbox (
 create index if not exists amsg2_outbox_user_idx
   on public.amsg2_outbox (user_id, consumed_at, created_at);
 
+alter table public.amsg2_user_settings enable row level security;
 alter table public.amsg2_fire_packs enable row level security;
 alter table public.amsg2_tasks enable row level security;
 alter table public.amsg2_outbox enable row level security;
 
 -- The app accesses these records only through the authenticated Edge Function
 -- gateway using the server-side service role. No direct Data API access.
+revoke all on public.amsg2_user_settings from anon, authenticated;
 revoke all on public.amsg2_fire_packs from anon, authenticated;
 revoke all on public.amsg2_tasks from anon, authenticated;
 revoke all on public.amsg2_outbox from anon, authenticated;
+grant all on public.amsg2_user_settings to service_role;
 grant all on public.amsg2_fire_packs to service_role;
 grant all on public.amsg2_tasks to service_role;
 grant all on public.amsg2_outbox to service_role;
