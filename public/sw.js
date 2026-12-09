@@ -48,14 +48,17 @@ function isCacheableRequest(request) {
 async function networkFirst(request) {
   const cache = await caches.open(RUNTIME_CACHE);
   try {
-    const response = await fetch(request);
+    const response = await fetch(request, { cache: "no-cache" });
     if (response.ok) cache.put(request, response.clone());
     return response;
   } catch (error) {
     const cached = await cache.match(request);
     if (cached) return cached;
-    const fallback = await caches.match("/");
-    if (fallback) return fallback;
+    // 只有页面导航才允许回退到离线首页；脚本/样式不能拿 HTML 当资源返回。
+    if (request.mode === "navigate") {
+      const fallback = await caches.match("/");
+      if (fallback) return fallback;
+    }
     throw error;
   }
 }
