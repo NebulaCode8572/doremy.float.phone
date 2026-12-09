@@ -1,0 +1,71 @@
+# Float AMSG2 port plan (SullyOS reference)
+
+This document is the implementation contract for the isolated AMSG2 line. The reference
+is SullyOS AMSG2 source, especially:
+
+- `utils/amsgFirePack.ts`: versioned fire_pack, template slots, render-at-fire.
+- `utils/activeMsgClient.ts`: `buildFirePack`, `putClientStateOrThrow`,
+  `scheduleCharacterTask`, and the per-chat state sync path.
+- `worker/amsg/src/index.ts`: `onBeforeFire` reads the latest shared fire_pack,
+  renders the task instruction at fire time, and runs the generation lifecycle.
+
+## Non-negotiable separation
+
+- Legacy Float remains on `push_jobs`, `push_outbox`, `timed_task`, and the existing
+  `稍后主动联系` tool. Do not rename or repurpose those records.
+- AMSG2 uses only `amsg2_fire_packs`, `amsg2_tasks`, and `amsg2_outbox`.
+- AMSG2 tasks use the `amsg2:` identity namespace and a dedicated Edge Function/runner.
+- Never mirror an AMSG2 task into `push_jobs` as a shortcut. That would invalidate
+  independent testing and provenance.
+- Only one line can be active. The client must gate tool exposure and invocation; the
+  cloud create and fire paths must also check the active line to prevent stale clients
+  or already-queued tasks from crossing the switch.
+
+## Fire-pack lifecycle
+
+1. While the character is chatting, the client builds a versioned context pack from the
+   current character configuration, prompt/worldbook context, and recent chat history.
+2. The client uploads the encrypted pack to `amsg2_fire_packs`. A successful response
+   must confirm the stored revision.
+3. The client refreshes the pack after each relevant chat turn while AMSG2 is active.
+4. When the character schedules a message, the client creates an AMSG2 task only after
+   the pack upload has succeeded. The task stores the pack revision as an audit hint,
+   but the runner reads the latest pack for that session when it fires.
+5. The task carries its own intent and `announce_mode` (`silent` or `chat_bubble`).
+   It does not contain a frozen provider request or a copy of the whole prompt.
+6. At fire time, the runner adds the task intent and current time to the latest pack,
+   invokes the model, and records the result. A silent/no-send decision produces no
+   chat bubble; a `chat_bubble` announcement is ordinary assistant text, not a UI banner.
+
+## Delivery lifecycle
+
+- The runner writes the generated text to `amsg2_outbox` before attempting notification.
+- Notification is a wake-up hint only; it is not the message transport or source of truth.
+- The client fetches unconsumed AMSG2 outbox rows on app startup, foreground return, and
+  Shell realtime reconnect.
+- The client persists a message idempotently into the matching session before acking
+  `consumed_at`. A failed local save must leave the row unconsumed for retry.
+- Legacy outbox rows are never returned by AMSG2 endpoints, and vice versa.
+
+## User-selected pacing
+
+- No daily cap.
+- At least one hour between AMSG2 sends.
+- Keep the unanswered-consecutive protection at two by default.
+- Apply the same gate at task creation and immediately before generation. A stale
+  task cannot bypass a later settings change.
+
+## User-facing behavior
+
+- Legacy retains its existing `稍后主动联系` tool and visible status banner.
+- AMSG2 has a distinct tool name and task records.
+- AMSG2 defaults to `silent`; the character may choose `chat_bubble` to say naturally
+  how long it expects before contacting the user. It must never emit the legacy banner.
+- The mode selector is a single-choice switch, not two independent enable toggles.
+
+## Current implementation status
+
+- Added the isolated AMSG2 table schema draft in `docs/amsg2-float-schema.sql`.
+- Added AMSG2-only TypeScript contracts in `lib/amsg2-types.ts`.
+- No production schema has been applied, no Edge Function has been deployed, and no
+  client tool or mode selector has been switched over yet.
