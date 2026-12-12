@@ -35,6 +35,7 @@ export type Amsg2FireRenderOptions = {
     now: number;
     taskInstruction: string;
     lastUserMessageAt?: number | null;
+    selfLog?: Amsg2SelfLogEntry[];
 };
 
 const formatDateTime = (timestamp: number, timeZone: string): string => {
