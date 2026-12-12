@@ -307,3 +307,28 @@ $$;
 
 revoke all on function public.amsg2_put_fire_pack(text,text,text,jsonb) from public, anon, authenticated;
 grant execute on function public.amsg2_put_fire_pack(text,text,text,jsonb) to service_role;
+
+
+-- Rebuild the role's offline self-log from the AMSG2 outbox itself. Outbox rows
+-- remain durable after client acknowledgement, so a later fire can remember what
+-- the character already sent while the user was away. This never reads legacy data.
+create or replace function public.amsg2_get_self_log(
+  p_user_id text,
+  p_session_id text,
+  p_limit integer default 6
+) returns table(raw_text text, created_at timestamptz)
+language sql
+security definer
+set search_path = public
+as $$
+  select o.raw_text, o.created_at
+  from public.amsg2_outbox o
+  where o.user_id = p_user_id
+    and o.session_id = p_session_id
+    and o.raw_text <> ''
+  order by o.created_at desc
+  limit greatest(1, least(coalesce(p_limit, 6), 6));
+$$;
+
+revoke all on function public.amsg2_get_self_log(text,text,integer) from public, anon, authenticated;
+grant execute on function public.amsg2_get_self_log(text,text,integer) to service_role;
