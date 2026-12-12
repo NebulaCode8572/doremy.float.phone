@@ -104,3 +104,33 @@ is SullyOS AMSG2 source, especially:
   rows for the same user/session. Acknowledging an outbox item does not erase it,
   so the runner can avoid repeating its own prior messages. The query is isolated
   from all legacy push tables.
+
+
+## 2026-12-12 runner integration audit
+
+- Verified that Float's shared provider adapter is `lib/llm-provider-adapter.ts`
+  and the regular chat path invokes it through `sendLLMRequest` in
+  `lib/chat-engine.ts`. That chat engine also contains client/runtime dependencies,
+  so a server runner must use the provider adapter directly rather than importing
+  the full chat engine.
+- AMSG2 Fire Packs intentionally contain prompt messages but no `ApiConfig` or
+  provider secret. Float's `ApiConfig` includes an API key and is part of local
+  application settings; the server cannot safely assume it can read the currently
+  selected provider from the Fire Pack.
+- Therefore the runner must not guess a provider, silently fall back to a default,
+  or put credentials into the Fire Pack. Before enabling generation, implement a
+  separate AMSG2 provider-profile channel: accept the currently bound provider
+  configuration over the authenticated app route, encrypt it server-side using a
+  distinct AMSG2 key-derivation domain and account/session AAD, and store it in a
+  separate table. Include the generation preset required by Float's adapter, but
+  never include it in the prompt Fire Pack.
+- The runner then decrypts that provider profile, constructs the request with
+  `buildProviderRequest`, calls the provider, and parses with
+  `parseProviderResponse`. It must re-check the engine lock before generation
+  and before outbox completion.
+- Audit correction: the renderer referenced the self-log helper before it was
+  defined in the branch snapshot. The helper/type are now explicitly present in
+  `lib/amsg2-fire-pack.ts`; verify this module in CI before further runner work.
+- No provider profile, runner endpoint, cron, or production database migration has
+  been deployed. AMSG2 remains disabled until those pieces and inbox acknowledgement
+  are complete.
