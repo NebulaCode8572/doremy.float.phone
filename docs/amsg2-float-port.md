@@ -86,3 +86,16 @@ is SullyOS AMSG2 source, especially:
 - No production schema has been applied, no Edge Function has been deployed, and no
   AMSG2 tool is exposed yet. The AMSG2 engine must not be enabled until server-side
   mode enforcement and the independent fire/delivery path are complete.
+
+
+## 2026-12-12 continuity parity update
+
+- Added the AMSG2 renderer's optional per-session self-log input, following SullyOS's
+  `self_log` concept: messages successfully sent while the user is away can be
+  reintroduced as assistant history on the next fire.
+- The renderer keeps the latest six non-empty entries (2,000 characters each) and
+  inserts them immediately before the AMSG2 task instruction, so the current task
+  instruction remains the final system directive.
+- This is a renderer-side contract only. The cloud runner still needs to persist,
+  load, and append successful AMSG2 sends to a durable self log. It is not wired
+  to the outbox yet and must not mirror content into legacy push tables.
