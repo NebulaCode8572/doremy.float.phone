@@ -126,6 +126,43 @@ export const buildAmsg2FirePack = (input: {
     };
 };
 
+export type Amsg2SelfLogEntry = {
+    text: string;
+    createdAt: number;
+};
+
+const MAX_SELF_LOG_ENTRIES = 6;
+const MAX_SELF_LOG_TEXT_LENGTH = 2_000;
+
+/** Insert successfully delivered AMSG2 messages before the current task directive. */
+export const appendAmsg2SelfLog = (
+    messages: Amsg2PromptMessage[],
+    entries: Amsg2SelfLogEntry[] = [],
+): Amsg2PromptMessage[] => {
+    const valid = entries
+        .filter(entry => typeof entry.text === "string" && entry.text.trim())
+        .slice(-MAX_SELF_LOG_ENTRIES)
+        .map(entry => ({
+            role: "assistant",
+            content: entry.text.trim().slice(0, MAX_SELF_LOG_TEXT_LENGTH),
+        }));
+    if (!valid.length) return messages.map(message => ({ ...message }));
+
+    const instructionIndex = messages.findIndex(message =>
+        message.role === "system" && message.content.startsWith("【新版主动联系任务】"),
+    );
+    const insertAt = instructionIndex >= 0 ? instructionIndex : messages.length;
+    return [
+        ...messages.slice(0, insertAt).map(message => ({ ...message })),
+        {
+            role: "system",
+            content: "【角色离线期间自己发出的消息】以下内容已经实际发送给用户，请视为最近对话的一部分，避免重复表达或假装尚未联系过：",
+        },
+        ...valid,
+        ...messages.slice(insertAt).map(message => ({ ...message })),
+    ];
+};
+
 /** Render dynamic slots at fire time; the stored pack itself remains unchanged. */
 export const renderAmsg2FirePack = (
     pack: Amsg2FirePack,
