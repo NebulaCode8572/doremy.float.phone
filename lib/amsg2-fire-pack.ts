@@ -134,7 +134,7 @@ export const renderAmsg2FirePack = (
     const lastUserMessageAt = options.lastUserMessageAt === undefined
         ? pack.lastUserMessageAt
         : options.lastUserMessageAt;
-    return pack.messages.map(message => ({
+    return appendAmsg2SelfLog(pack.messages, options.selfLog).map(message => ({
         ...message,
         content: fill(
             fill(
