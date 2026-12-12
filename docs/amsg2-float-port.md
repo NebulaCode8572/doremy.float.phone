@@ -99,3 +99,8 @@ is SullyOS AMSG2 source, especially:
 - This is a renderer-side contract only. The cloud runner still needs to persist,
   load, and append successful AMSG2 sends to a durable self log. It is not wired
   to the outbox yet and must not mirror content into legacy push tables.
+
+- Durable continuity source: `amsg2_get_self_log` reads the latest six AMSG2 outbox
+  rows for the same user/session. Acknowledging an outbox item does not erase it,
+  so the runner can avoid repeating its own prior messages. The query is isolated
+  from all legacy push tables.
