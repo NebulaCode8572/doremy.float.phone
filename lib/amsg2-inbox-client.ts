@@ -17,7 +17,7 @@ const DEVICE_ID_STORAGE_KEY = "amsg2_delivery_device_id_v1";
 
 function createAmsg2DeviceUuid(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return createAmsg2DeviceUuid();
+    return crypto.randomUUID();
   }
   return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, token => {
     const random = Math.floor(Math.random() * 16);
