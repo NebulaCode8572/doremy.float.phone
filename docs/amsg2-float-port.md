@@ -243,8 +243,22 @@ is SullyOS AMSG2 source, especially:
   `amsg2_get_inbox_for_device` and `amsg2_ack_outbox_for_device` RPCs. The account ID
   is always derived from the authenticated server session; the client-supplied UUID
   identifies only the installation.
-- The regression suite now plans 38 assertions, including two-device visibility,
-  per-device acknowledgement isolation, idempotent ACK, account isolation, and invalid
-  device identifier rejection.
+- The regression suite now plans 42 assertions, including two-device visibility,
+  per-device acknowledgement isolation, idempotent ACK, account isolation, invalid
+  device identifier rejection, and server-timestamped user-reply cancellation.
 - This remains feature-branch code. The SQL migration has not been applied to production,
   and device/offline behavior still requires local Supabase and real-device validation.
+
+
+## 2026-12-14 cross-device user activity cancellation
+
+- Added authenticated `POST /api/amsg2/activity`. It derives the account from the
+  server session and records the activity timestamp using database server time.
+- The `amsg2_record_user_activity` RPC locks the account settings row, advances the
+  matching Fire Pack's `last_user_message_at`, and cancels pending/running AMSG2 tasks
+  for that session. This uses the same settings-first lock order as worker transitions.
+- Normal 1:1 chat invokes this endpoint when the current turn contains a user message.
+  A failure blocks AMSG2 scheduling for that turn; the Fire Pack update remains an
+  additional guard, not the only signal that a user replied.
+- Fire Pack upserts now preserve the greatest known user-activity timestamp, so a
+  client clock that is behind the server cannot roll the cancellation timestamp back.
