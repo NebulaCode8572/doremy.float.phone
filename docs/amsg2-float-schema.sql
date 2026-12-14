@@ -238,6 +238,14 @@ begin
             or (t.status = 'running' and t.lease_until < now())
           )
       )
+      -- A user may have only one live runner lease at a time. Expired leases
+      -- remain reclaimable through the due-task condition above.
+      and not exists (
+        select 1 from public.amsg2_tasks active
+        where active.user_id = s.user_id
+          and active.status = 'running'
+          and active.lease_until >= now()
+      )
     order by s.user_id
     for update of s skip locked
   loop
@@ -249,6 +257,12 @@ begin
       and (
         (t.status = 'pending' and t.fire_at <= now())
         or (t.status = 'running' and t.lease_until < now())
+      )
+      and not exists (
+        select 1 from public.amsg2_tasks active
+        where active.user_id = v_settings.user_id
+          and active.status = 'running'
+          and active.lease_until >= now()
       )
     order by t.fire_at
     for update skip locked
@@ -512,6 +526,82 @@ $$;
 
 revoke all on function public.amsg2_put_provider_profile(text,text,text,jsonb) from public, anon, authenticated;
 grant execute on function public.amsg2_put_provider_profile(text,text,text,jsonb) to service_role;
+
+
+-- Final pacing gate immediately before model generation. It rechecks the
+-- latest user reply timestamp and last successful AMSG2 send, and defers safely
+-- if another task/message means this task is not yet eligible.
+create or replace function public.amsg2_authorize_fire_task(p_task_id text)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $
+declare
+  v_task public.amsg2_tasks;
+  v_settings public.amsg2_user_settings;
+  v_last_sent timestamptz;
+  v_last_user_message timestamptz;
+  v_unanswered integer;
+  v_next_fire timestamptz;
+begin
+  select * into v_task from public.amsg2_tasks where id = p_task_id;
+  if not found then return 'not_running'; end if;
+
+  select * into v_settings from public.amsg2_user_settings
+    where user_id = v_task.user_id for update;
+  select * into v_task from public.amsg2_tasks where id = p_task_id for update;
+
+  if not found or v_task.status <> 'running' then return 'not_running'; end if;
+  if v_settings.active_engine is distinct from 'amsg2' then
+    update public.amsg2_tasks set status = 'cancelled', lease_until = null,
+      result_note = 'AMSG2 disabled before generation', updated_at = now()
+      where id = p_task_id;
+    return 'cancelled';
+  end if;
+
+  select max(created_at) into v_last_sent
+  from public.amsg2_outbox
+  where user_id = v_task.user_id;
+
+  if v_last_sent is not null and v_last_sent > now() - make_interval(mins => v_settings.min_interval_minutes) then
+    v_next_fire := v_last_sent + make_interval(mins => v_settings.min_interval_minutes);
+    update public.amsg2_tasks
+      set status = 'pending', fire_at = greatest(v_next_fire, now() + interval '1 minute'),
+          lease_until = null, result_note = 'Deferred by final minimum-interval check',
+          updated_at = now()
+      where id = p_task_id;
+    return 'deferred';
+  end if;
+
+  select last_user_message_at into v_last_user_message
+  from public.amsg2_fire_packs
+  where user_id = v_task.user_id and session_id = v_task.session_id;
+
+  if v_last_user_message is not null then
+    select count(*)::integer into v_unanswered
+    from public.amsg2_outbox
+    where user_id = v_task.user_id
+      and session_id = v_task.session_id
+      and created_at > v_last_user_message;
+
+    if v_unanswered >= v_settings.max_consecutive_no_reply then
+      update public.amsg2_tasks
+        set status = 'pending', fire_at = now() + interval '15 minutes',
+            lease_until = null,
+            result_note = 'Deferred until a newer user reply refreshes the Fire Pack',
+            updated_at = now()
+        where id = p_task_id;
+      return 'deferred';
+    end if;
+  end if;
+
+  return 'allowed';
+end;
+$;
+
+revoke all on function public.amsg2_authorize_fire_task(text) from public, anon, authenticated;
+grant execute on function public.amsg2_authorize_fire_task(text) to service_role;
 
 
 -- Failed executions are retried with bounded attempts; an expired running lease is
