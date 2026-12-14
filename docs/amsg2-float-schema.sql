@@ -29,6 +29,17 @@ create table if not exists public.amsg2_fire_packs (
   primary key (user_id, session_id)
 );
 
+-- The currently-bound chat provider and sampling parameters are encrypted separately
+-- from the prompt pack. One profile per account/session, refreshed when the binding changes.
+create table if not exists public.amsg2_provider_profiles (
+  user_id text not null,
+  session_id text not null,
+  character_id text not null,
+  provider_profile jsonb not null,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, session_id)
+);
+
 create table if not exists public.amsg2_tasks (
   id text primary key,
   user_id text not null,
@@ -70,18 +81,18 @@ create index if not exists amsg2_outbox_user_idx
 
 alter table public.amsg2_user_settings enable row level security;
 alter table public.amsg2_fire_packs enable row level security;
-alter table public.amsg2_tasks enable row level security;
+alter table public.amsg2_provider_profiles enable row level security;\nalter table public.amsg2_tasks enable row level security;
 alter table public.amsg2_outbox enable row level security;
 
 -- The app accesses these records only through the authenticated Edge Function
 -- gateway using the server-side service role. No direct Data API access.
 revoke all on public.amsg2_user_settings from anon, authenticated;
 revoke all on public.amsg2_fire_packs from anon, authenticated;
-revoke all on public.amsg2_tasks from anon, authenticated;
+revoke all on public.amsg2_provider_profiles from anon, authenticated;\nrevoke all on public.amsg2_tasks from anon, authenticated;
 revoke all on public.amsg2_outbox from anon, authenticated;
 grant all on public.amsg2_user_settings to service_role;
 grant all on public.amsg2_fire_packs to service_role;
-grant all on public.amsg2_tasks to service_role;
+grant all on public.amsg2_provider_profiles to service_role;\ngrant all on public.amsg2_tasks to service_role;
 grant all on public.amsg2_outbox to service_role;
 
 
@@ -332,3 +343,48 @@ $$;
 
 revoke all on function public.amsg2_get_self_log(text,text,integer) from public, anon, authenticated;
 grant execute on function public.amsg2_get_self_log(text,text,integer) to service_role;
+
+
+-- Store the encrypted provider profile independently from Fire Pack content.
+-- The authenticated Next route supplies the account ID; no browser can write directly.
+create or replace function public.amsg2_put_provider_profile(
+  p_user_id text,
+  p_session_id text,
+  p_character_id text,
+  p_provider_profile jsonb
+) returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_settings public.amsg2_user_settings;
+begin
+  select * into v_settings from public.amsg2_user_settings
+    where user_id = p_user_id for update;
+  if not found or v_settings.active_engine <> 'amsg2' then
+    raise exception 'AMSG2 is not the active proactive engine';
+  end if;
+
+  if coalesce(p_provider_profile->>'v', '') <> '1'
+     or coalesce(p_provider_profile->>'iv', '') = ''
+     or coalesce(p_provider_profile->>'tag', '') = ''
+     or coalesce(p_provider_profile->>'ct', '') = '' then
+    raise exception 'Invalid encrypted AMSG2 provider profile envelope';
+  end if;
+
+  insert into public.amsg2_provider_profiles (
+    user_id, session_id, character_id, provider_profile, updated_at
+  ) values (
+    p_user_id, p_session_id, p_character_id, p_provider_profile, now()
+  )
+  on conflict (user_id, session_id) do update
+    set character_id = excluded.character_id,
+        provider_profile = excluded.provider_profile,
+        updated_at = now();
+  return true;
+end;
+$$;
+
+revoke all on function public.amsg2_put_provider_profile(text,text,text,jsonb) from public, anon, authenticated;
+grant execute on function public.amsg2_put_provider_profile(text,text,text,jsonb) to service_role;
