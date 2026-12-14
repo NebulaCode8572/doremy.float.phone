@@ -386,6 +386,7 @@ begin
           fire_at = greatest(v_last_sent + make_interval(mins => v_settings.min_interval_minutes), now() + interval '1 minute'),
           attempts = greatest(0, attempts - 1),
           lease_until = null,
+          claim_token = null,
           fire_authorized_at = null,
           result_note = 'Deferred by transactional minimum-interval check',
           updated_at = now()
@@ -458,7 +459,7 @@ begin
 
   if v_engine = 'legacy' then
     update public.amsg2_tasks
-      set status = 'cancelled', fire_authorized_at = null,
+      set status = 'cancelled', lease_until = null, claim_token = null, fire_authorized_at = null,
           result_note = 'AMSG2 disabled by engine switch', updated_at = now()
       where user_id = p_user_id and status in ('pending', 'running');
   end if;
@@ -658,7 +659,7 @@ begin
     v_next_fire := v_last_sent + make_interval(mins => v_settings.min_interval_minutes);
     update public.amsg2_tasks
       set status = 'pending', fire_at = greatest(v_next_fire, now() + interval '1 minute'),
-          attempts = greatest(0, attempts - 1), lease_until = null, fire_authorized_at = null,
+          attempts = greatest(0, attempts - 1), lease_until = null, claim_token = null, fire_authorized_at = null,
           result_note = 'Deferred by final minimum-interval check',
           updated_at = now()
       where id = p_task_id;
