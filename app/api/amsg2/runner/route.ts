@@ -22,6 +22,7 @@ type ClaimedTask = {
   session_id: string;
   character_id: string;
   fire_at: string;
+  mode: "auto" | "prompted";
   intent: string;
   announce_mode: "silent" | "chat_bubble";
   attempts: number;
@@ -103,7 +104,9 @@ async function processTask(task: ClaimedTask, key: string): Promise<"done" | "ca
     }));
     const rendered = renderAmsg2FirePack(pack, {
       now: Date.now(),
-      taskInstruction: task.intent,
+      taskInstruction: task.mode === "prompted" && task.intent.trim()
+        ? task.intent
+        : "结合最新聊天上下文、角色状态和现实时间，自主决定是否有自然且具体的内容值得主动告诉用户。没有合适内容时只输出 [[AMSG2_SKIP]]。",
       selfLog,
     });
     const messages: LlmRequestMessage[] = rendered
@@ -131,6 +134,14 @@ async function processTask(task: ClaimedTask, key: string): Promise<"done" | "ca
     catch { throw new Error("Provider returned invalid JSON"); }
     const parsed = parseProviderResponse(providerRequest.providerKind, responseData);
     const rawText = parsed.content.trim();
+    if (rawText === "[[AMSG2_SKIP]]") {
+      const skipped = await supabaseRestFetch<boolean>("rpc/amsg2_skip_task", {
+        method: "POST",
+        body: JSON.stringify({ p_task_id: task.id }),
+      });
+      if (!skipped.ok) throw new Error(skipped.error);
+      return "done";
+    }
     if (!rawText) throw new Error("Provider returned an empty message");
 
     // Atomic completion re-checks active_engine and writes only to AMSG2 outbox.
