@@ -13,6 +13,23 @@ type Amsg2InboxEntry = {
 let consuming = false;
 let lastConsumeAt = 0;
 const CHECK_INTERVAL_MS = 60_000;
+const DEVICE_ID_STORAGE_KEY = "amsg2_delivery_device_id_v1";
+
+function getAmsg2DeviceId(): string {
+  try {
+    const stored = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY) || "";
+    if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(stored)) {
+      return stored;
+    }
+    const created = crypto.randomUUID();
+    window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    // Storage-disabled contexts still work for this page lifetime; the next
+    // launch may re-import the same message, which is safe via responseBatchId.
+    return crypto.randomUUID();
+  }
+}
 
 export async function consumeAmsg2Inbox(options?: { force?: boolean }): Promise<void> {
   if (typeof window === "undefined" || consuming) return;
@@ -22,12 +39,13 @@ export async function consumeAmsg2Inbox(options?: { force?: boolean }): Promise<
   try {
     const sessionIds = [...new Set(loadChatSessions().map(session => session.id).filter(Boolean))];
     if (sessionIds.length === 0) return;
+    const deviceId = getAmsg2DeviceId();
 
     // Query bounded session batches so accounts with more than 100 local chats
     // cannot permanently starve sessions that sort after the old hard cap.
     const entries: Amsg2InboxEntry[] = [];
     for (let offset = 0; offset < sessionIds.length; offset += 50) {
-      const query = new URLSearchParams({ sessions: sessionIds.slice(offset, offset + 50).join(",") });
+      const query = new URLSearchParams({ sessions: sessionIds.slice(offset, offset + 50).join(","), deviceId });
       const response = await fetch(`/api/amsg2/inbox?${query.toString()}`, {
         method: "GET",
         credentials: "same-origin",
@@ -76,12 +94,13 @@ export async function consumeAmsg2Inbox(options?: { force?: boolean }): Promise<
       }
     }
 
-    if (acknowledged.length > 0) {
+    for (let offset = 0; offset < acknowledged.length; offset += 50) {
+      const ids = acknowledged.slice(offset, offset + 50);
       await fetch("/api/amsg2/inbox", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: acknowledged }),
+        body: JSON.stringify({ deviceId, ids }),
         cache: "no-store",
       }).catch(() => null);
     }
