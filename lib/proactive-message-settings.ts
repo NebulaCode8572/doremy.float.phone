@@ -69,6 +69,20 @@ export function saveProactiveMessageSettings(settings: ProactiveMessageSettings)
         maxConsecutiveNoReply: Math.max(1, Math.min(5, Math.round(settings.maxConsecutiveNoReply))),
     };
     kvSet(PROACTIVE_MESSAGE_SETTINGS_KEY, JSON.stringify(normalized));
+    // Keep the server-side engine lock in step with the local mutually-exclusive
+    // selector. Switching to legacy cancels only AMSG2 tasks through its RPC.
+    void fetch("/api/amsg2/engine", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ engine: normalized.engine }),
+        cache: "no-store",
+    }).then(async response => {
+        if (!response.ok) {
+            const result = await response.json().catch(() => ({})) as { error?: string };
+            console.warn("[AMSG2] Engine state sync failed:", result.error || response.status);
+        }
+    }).catch(error => console.warn("[AMSG2] Engine state sync failed:", error));
 }
 
 function loadActivity(): AutonomousProactiveActivity[] {
