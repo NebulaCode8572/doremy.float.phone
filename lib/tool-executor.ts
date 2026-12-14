@@ -23,7 +23,7 @@ import {
 } from "./tool-storage";
 import { executeCustomAppToolCall } from "./custom-app-tool-runtime";
 import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } from "./agent-computer";
-import { AGENT_COMPUTER_CAPABILITY_ID, CHECK_IN_REQUEST_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MEMO_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, PHONE_WIDGET_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
+import { AGENT_COMPUTER_CAPABILITY_ID, CHECK_IN_REQUEST_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, DEVICE_ACTION_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MEMO_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PERCEPTION_READ_CAPABILITY_ID, PHONE_WIDGET_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, SYSTEM_CALENDAR_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, AMSG2_SCHEDULE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
 import {
     checkQueryCooldown,
     describeStatusByFocus,
@@ -97,6 +97,7 @@ import {
 import { makeTimedWakeId, saveTimedWakeSchedule } from "./timed-wake-storage";
 import { loadChatMessagesAsync, pushChatMessage } from "./chat-storage";
 import { loadProactiveMessageSettings, reserveAutonomousProactiveMessage } from "./proactive-message-settings";
+import { scheduleAmsg2Task } from "./amsg2-task-client";
 import { makeProactiveCallId, removeProactiveCallSchedule, saveProactiveCallSchedule } from "./proactive-call-storage";
 import { resolveUserIdentity } from "./settings-storage";
 import { attachAbortSignal, isAbortError, throwIfAborted } from "./abort-utils";
@@ -829,6 +830,7 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     if (call.name === "请求看屏幕") return executeCheckInRequestTool(call, context);
     if (isRealityBridgeToolName(call.name)) return executeRealityBridgeTool(call, context);
     if (call.name === "稍后主动来电") return executeProactiveCallTool(call, context);
+    if (call.name === "安排主动联系2.0") return executeAmsg2ScheduleTool(call, context);
     if (call.name === "稍后主动联系" || call.name === "设置定时醒来") return executeTimedWakeTool(call, context);
 
     if (call.name !== "写入记忆") return null;
@@ -3488,6 +3490,38 @@ async function executeMemoryWriteTool(
         continueConversation: false,
         persistToHistory: false,
     };
+}
+
+async function executeAmsg2ScheduleTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
+    if (loadProactiveMessageSettings().engine !== "amsg2") {
+        return { name: "安排主动联系2.0", success: false, error: "新版主动联系线路当前未启用" };
+    }
+    if (!context?.sessionId || !context.characterId || context.appId !== "chat" || context.sourceEngine !== "chat") {
+        return { name: "安排主动联系2.0", success: false, error: "当前场景暂不支持新版主动联系" };
+    }
+    const mode = call.args.mode === "prompted" ? "prompted" : "auto";
+    const intent = cleanToolString(call.args.prompt_hint ?? call.args.promptHint ?? "", 300);
+    if (mode === "prompted" && !intent) {
+        return { name: "安排主动联系2.0", success: false, error: "prompted 模式需要提供 prompt_hint" };
+    }
+    const delayMinutes = numberArg(call.args.delayMinutes ?? call.args.delay_minutes, 1, 10080, 60);
+    try {
+        const result = await scheduleAmsg2Task({
+            sessionId: context.sessionId,
+            characterId: context.characterId,
+            delayMinutes,
+            mode,
+            intent: intent || undefined,
+        });
+        return {
+            name: "安排主动联系2.0",
+            success: true,
+            data: `新版主动联系已独立预约，预计 ${new Date(result.fireAt).toLocaleString()} 触发。模式：${mode}。没有创建旧版预约横幅。`,
+        };
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { name: "安排主动联系2.0", success: false, error: message };
+    }
 }
 
 async function executeTimedWakeTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
