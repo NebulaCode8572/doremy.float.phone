@@ -174,3 +174,10 @@ is SullyOS AMSG2 source, especially:
 - The claim query only locks settings rows that currently have due work, avoiding
   unnecessary locks on idle AMSG2 accounts.
 - This is a draft SQL migration update; it has not been executed against Supabase.
+
+## 2026-12-14 outbox completion idempotency
+
+- Added a unique constraint on amsg2_outbox.task_id, ensuring one task can create at most one durable proactive message.
+- The completion RPC now treats a repeated call for an already-completed task as success only when its AMSG2 outbox row exists.
+- A primary-key collision involving a different task is no longer silently treated as successful delivery; task identity is checked before a pre-existing task row can be accepted.
+- This is part of the SQL migration draft and must be applied together with the rest of the schema before production use.
