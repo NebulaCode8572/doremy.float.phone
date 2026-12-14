@@ -21,8 +21,18 @@ export async function GET(request: Request) {
     if (!getSupabaseServerConfig()) return NextResponse.json({ ok: false, error: "Supabase 环境变量未配置。" }, { status: 503 });
     const account = await getCurrentAccount(request);
     if (!account) return NextResponse.json({ ok: false, error: "未登录。" }, { status: 401 });
+    const url = new URL(request.url);
+    const requestedSessions = (url.searchParams.get("sessions") || "")
+      .split(",")
+      .map(value => cleanAccountText(value, 180))
+      .filter(Boolean)
+      .slice(0, 100);
+    if (requestedSessions.length === 0) {
+      return NextResponse.json({ ok: true, entries: [] }, { headers: { "Cache-Control": "no-store" } });
+    }
+    const sessionFilter = encodeSupabaseFilter(`(${requestedSessions.join(",")})`);
     const result = await supabaseRestFetch<InboxRow[]>(
-      `amsg2_outbox?user_id=eq.${encodeSupabaseFilter(account.id)}&consumed_at=is.null&select=id,session_id,task_id,raw_text,meta,created_at&order=created_at.asc&limit=50`,
+      `amsg2_outbox?user_id=eq.${encodeSupabaseFilter(account.id)}&session_id=in.${sessionFilter}&consumed_at=is.null&select=id,session_id,task_id,raw_text,meta,created_at&order=created_at.asc&limit=50`,
     );
     if (!result.ok) throw new Error(result.error);
     return NextResponse.json({ ok: true, entries: result.data }, { headers: { "Cache-Control": "no-store" } });
