@@ -188,3 +188,20 @@ is SullyOS AMSG2 source, especially:
 - Web Push payloads also include the session ID, and the AMSG2 runner uses the app's chat deep link as the notification destination.
 - This improves notification routing, but does not turn Supabase Realtime broadcasts into an offline message queue. The durable AMSG2 outbox remains the source of truth; the client imports it on app startup, foreground return, or a push wake event.
 - The runner still requires an external once-per-minute scheduler and AMSG2_RUNNER_SECRET. Until that scheduler is configured and the migration is applied, scheduled tasks will not execute independently of the app.
+
+
+## 2026-12-14 final fire-time pacing and per-user serialization
+
+- The claim RPC now refuses to claim another task for a user while that user
+  already has a non-expired running lease. This prevents overlapping runner
+  invocations from generating multiple messages concurrently for the same user.
+- Added `amsg2_authorize_fire_task`, called after claim and immediately before
+  loading the provider profile/generating. It rechecks the latest successful
+  AMSG2 send against the configured minimum interval. If the interval has not
+  elapsed, the task is returned to pending and deferred until the earliest
+  eligible time.
+- The same final gate rechecks the latest Fire Pack user-reply timestamp and
+  unanswered AMSG2 outbox count. A task that would exceed the configured
+  consecutive-unanswered limit is cancelled rather than repeatedly deferred.
+- These are SQL migration draft changes; they are not active until the schema
+  migration is reviewed and applied to Supabase.
