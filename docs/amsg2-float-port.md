@@ -203,6 +203,7 @@ is SullyOS AMSG2 source, especially:
 - The same final gate rechecks the latest Fire Pack user-reply timestamp and
   unanswered AMSG2 outbox count. A task that would exceed the configured
   consecutive-unanswered limit is cancelled rather than repeatedly deferred.
+- Fire Pack writes carry their client-side build timestamp. The database ignores a delayed older sync instead of allowing it to overwrite newer prompt context, and a sync without a user timestamp cannot erase the last known user-message time.
 - Each successful fire authorization stamps `fire_authorized_at`. The completion
   transaction checks that no newer user message arrived during model generation and
   rechecks the account-wide one-hour interval before inserting the outbox row. A
