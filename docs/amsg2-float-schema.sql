@@ -255,14 +255,15 @@ declare
   v_task public.amsg2_tasks;
   v_active text;
 begin
-  select * into v_task from public.amsg2_tasks
-    where id = p_task_id for update;
-  if not found or v_task.status <> 'running' then
-    return false;
-  end if;
+  select * into v_task from public.amsg2_tasks where id = p_task_id;
+  if not found then return false; end if;
 
+  -- Lock order is user settings -> task, matching engine switches and avoiding deadlocks.
   select active_engine into v_active from public.amsg2_user_settings
     where user_id = v_task.user_id for update;
+
+  select * into v_task from public.amsg2_tasks where id = p_task_id for update;
+  if not found or v_task.status <> 'running' then return false; end if;
   if v_active is distinct from 'amsg2' then
     update public.amsg2_tasks
       set status = 'cancelled', result_note = 'AMSG2 disabled before delivery', updated_at = now()
@@ -470,11 +471,14 @@ declare
   v_task public.amsg2_tasks;
   v_active text;
 begin
-  select * into v_task from public.amsg2_tasks where id = p_task_id for update;
-  if not found or v_task.status <> 'running' then return 'not_running'; end if;
+  select * into v_task from public.amsg2_tasks where id = p_task_id;
+  if not found then return 'not_running'; end if;
 
   select active_engine into v_active from public.amsg2_user_settings
     where user_id = v_task.user_id for update;
+
+  select * into v_task from public.amsg2_tasks where id = p_task_id for update;
+  if not found or v_task.status <> 'running' then return 'not_running'; end if;
   if v_active is distinct from 'amsg2' then
     update public.amsg2_tasks set status = 'cancelled', lease_until = null,
       result_note = 'AMSG2 disabled during execution', updated_at = now()
@@ -512,10 +516,12 @@ declare
   v_task public.amsg2_tasks;
   v_active text;
 begin
-  select * into v_task from public.amsg2_tasks where id = p_task_id for update;
-  if not found or v_task.status <> 'running' then return false; end if;
+  select * into v_task from public.amsg2_tasks where id = p_task_id;
+  if not found then return false; end if;
   select active_engine into v_active from public.amsg2_user_settings
     where user_id = v_task.user_id for update;
+  select * into v_task from public.amsg2_tasks where id = p_task_id for update;
+  if not found or v_task.status <> 'running' then return false; end if;
   if v_active is distinct from 'amsg2' then
     update public.amsg2_tasks set status = 'cancelled', lease_until = null,
       result_note = 'AMSG2 disabled before skip completion', updated_at = now()
