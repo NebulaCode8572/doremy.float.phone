@@ -139,3 +139,16 @@ is SullyOS AMSG2 source, especially:
 - Server-side scheduling enforces a one-hour minimum gap, unlimited daily count, and the two-unanswered-message limit. Multiple future tasks are allowed; there is no single-pending-task-per-session constraint.
 - Operational setup still remains: apply the SQL as a reviewed migration, set `AMSG2_RUNNER_SECRET`, schedule the runner endpoint (for example once per minute), and perform end-to-end device tests. No production database or cron has been changed; the AMSG2 engine switch remains unavailable until deployment and verification.
 - Added authenticated `PUT /api/amsg2/engine` and local-selector synchronization. Switching to AMSG2 updates the server-side exclusive engine lock; switching back to legacy cancels only pending/running AMSG2 tasks. The selector sync runs only when the selected engine actually changes.
+
+
+## 2026-12-14 fresh-context scheduling gate
+
+- The normal chat turn now records whether both the current Fire Pack and provider
+  profile uploads succeeded. The AMSG2 scheduling tool refuses to create a task when
+  either upload failed, rather than merely logging a warning and silently using stale
+  context.
+- The SQL task-creation RPC independently rejects Fire Packs older than 15 minutes.
+  This server-side freshness check protects against stale clients and direct API calls;
+  a successful current chat turn refreshes the pack before the model can schedule.
+- This remains a draft migration change until the SQL is applied to the user's Supabase
+  project.
