@@ -10,6 +10,7 @@ import {
     loadChatMessages,
     loadChatMessagesAsync,
     pushChatMessage,
+    pushChatMessageAndPersist,
     loadAllFollowUpSchedules,
     saveFollowUpSchedule,
     clearFollowUpSchedule,
