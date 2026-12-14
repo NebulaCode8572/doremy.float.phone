@@ -332,6 +332,7 @@ export function installServerOutboxConsumer(): void {
     navigator.serviceWorker?.addEventListener("message", (event) => {
         if (event.data?.type === "push_outbox_ready") {
             requestConsume(true);
+            void consumeAmsg2Inbox({ force: true });
             return;
         }
         if (event.data?.type === "run_shortcut" && typeof event.data.url === "string") {
