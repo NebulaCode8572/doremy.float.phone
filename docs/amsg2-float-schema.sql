@@ -213,29 +213,47 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_settings public.amsg2_user_settings;
+  v_task public.amsg2_tasks;
+  v_claimed integer := 0;
+  v_limit integer := greatest(1, least(coalesce(p_limit, 10), 50));
 begin
-  return query
-  with due as (
-    select t.id
+  -- Lock order is always user settings -> task, matching engine switching,
+  -- completion, skip, and failure transitions. This closes the race where a
+  -- worker could claim a task after a concurrent switch to the legacy engine.
+  for v_settings in
+    select * from public.amsg2_user_settings
+    where active_engine = 'amsg2'
+    order by user_id
+    for update skip locked
+  loop
+    exit when v_claimed >= v_limit;
+
+    select * into v_task
     from public.amsg2_tasks t
-    join public.amsg2_user_settings s on s.user_id = t.user_id
-    where s.active_engine = 'amsg2'
+    where t.user_id = v_settings.user_id
       and (
         (t.status = 'pending' and t.fire_at <= now())
         or (t.status = 'running' and t.lease_until < now())
       )
     order by t.fire_at
-    for update of t skip locked
-    limit greatest(1, least(coalesce(p_limit, 10), 50))
-  )
-  update public.amsg2_tasks t
-    set status = 'running',
-        attempts = t.attempts + 1,
-        lease_until = now() + interval '5 minutes',
-        updated_at = now()
-  from due
-  where t.id = due.id
-  returning t.*;
+    for update skip locked
+    limit 1;
+
+    if found then
+      update public.amsg2_tasks
+        set status = 'running',
+            attempts = attempts + 1,
+            lease_until = now() + interval '5 minutes',
+            updated_at = now()
+        where id = v_task.id
+        returning * into v_task;
+      return next v_task;
+      v_claimed := v_claimed + 1;
+    end if;
+  end loop;
+  return;
 end;
 $$;
 
