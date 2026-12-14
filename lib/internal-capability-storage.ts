@@ -16,6 +16,7 @@ export const AGENT_COMPUTER_CAPABILITY_ID = "agent_computer";
 export const LOCAL_DATA_LIBRARY_CAPABILITY_ID = "local_data_library";
 export const TOOLBOX_MANAGEMENT_CAPABILITY_ID = "toolbox_management";
 export const TIMED_WAKE_CAPABILITY_ID = "timed_wake";
+export const AMSG2_SCHEDULE_CAPABILITY_ID = "amsg2_schedule";
 export const REALITY_BRIDGE_CAPABILITY_ID = "reality_bridge_send";
 export const PERCEPTION_READ_CAPABILITY_ID = "perception_read";
 export const DEVICE_ACTION_CAPABILITY_ID = "device_action";
@@ -44,6 +45,7 @@ export const RESERVED_INTERNAL_TOOL_NAMES: string[] = [
     "发送文件",
     "角色电脑",
     "稍后主动联系",
+    "安排主动联系2.0",
     "稍后主动来电",
     "设置定时醒来",
     "查看全部手机数据",
@@ -114,6 +116,35 @@ const MEMORY_WRITE_USAGE_GUIDE = [
     "- 这次聊天气氛不错",
     "",
     "如果确定需要写入，请直接输出执行动作指令，不要附加其他内容。",
+].join("\n");
+
+const AMSG2_SCHEDULE_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        delayMinutes: { type: "number", description: "从现在开始多少分钟后联系，至少 1 分钟" },
+        mode: { type: "string", enum: ["auto", "prompted"], description: "auto=到点结合最新上下文自主决定；prompted=按联系提示组织消息" },
+        prompt_hint: { type: "string", description: "prompted 模式下的联系提示；auto 模式可省略" },
+    },
+    required: ["delayMinutes", "mode"],
+});
+
+const AMSG2_SCHEDULE_USAGE_GUIDE = [
+    "动作：安排主动联系2.0",
+    "用途：独立新版预约。到点时云端读取最新 Fire Pack 和角色当前聊天模型配置生成消息。",
+    "",
+    "参数：",
+    "- delayMinutes：距离预约触发的分钟数，至少 1 分钟。",
+    "- mode：auto 或 prompted。auto 到点时结合最新上下文自主决定是否自然开口；prompted 按 prompt_hint 提示联系。",
+    "- prompt_hint：prompted 模式必须填写。",
+    "",
+    "规则：",
+    "- 不调用旧版「稍后主动联系」，不显示旧版预约横幅。",
+    "- 每日条数不限；主动消息之间至少间隔 60 分钟；对方未回复时最多连续主动联系 2 次，收到新回复后重新计数。",
+    "- 只有确实有自然、具体的联系理由时才预约；不必为了使用工具而安排。",
+    "- auto 模式到点时若没有合适内容，应选择不发送。",
+    "",
+    "示例：",
+    '[执行动作:安排主动联系2.0({"delayMinutes":90,"mode":"auto"})]',
 ].join("\n");
 
 const TIMED_WAKE_PARAMETER_SCHEMA = JSON.stringify({
@@ -1471,6 +1502,15 @@ const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
         updatedAt: 0,
     },
     {
+        id: AMSG2_SCHEDULE_CAPABILITY_ID,
+        name: "安排主动联系2.0",
+        description: "独立新版主动消息预约能力。角色在聊天中决定下一次联系时间，到点由云端按最新上下文和当前聊天模型生成消息。",
+        enabled: true,
+        mode: "auto",
+        createdAt: 0,
+        updatedAt: 0,
+    },
+        {
         id: MEMO_CAPABILITY_ID,
         name: "备忘录",
         description: "主动维护你自己的私人档案：遇到重要约定、承诺、稳定偏好、共同经历或待跟进事项时，自己判断并调用备忘录工具记录，不必等用户提醒；只能读取用户明确分享给你的笔记。",
@@ -1507,6 +1547,8 @@ export function getEnabledInternalCapabilities(appId?: string): InternalCapabili
         if (!item.enabled || item.mode === "off") return false;
         // 角色电脑是可插拔模块：没连接就不注入，模型完全看不见
         if (item.id === MEMO_CAPABILITY_ID && appId === "group_chat") return false;
+        if (item.id === AMSG2_SCHEDULE_CAPABILITY_ID && loadProactiveMessageSettings().engine !== "amsg2") return false;
+        if (item.id === TIMED_WAKE_CAPABILITY_ID && loadProactiveMessageSettings().engine === "amsg2") return false;
         if (item.id === AGENT_COMPUTER_CAPABILITY_ID && !isAgentComputerConfigured()) return false;
         return true;
     });
@@ -1610,6 +1652,14 @@ export function getInternalCapabilityToolDefinition(capability: InternalCapabili
             description: capability.description,
             parameterSchema: "{}",
             usageGuide: TOOLBOX_MANAGEMENT_USAGE_GUIDE,
+        };
+    }
+    if (capability.id === AMSG2_SCHEDULE_CAPABILITY_ID) {
+        return {
+            name: capability.name,
+            description: capability.description,
+            parameterSchema: AMSG2_SCHEDULE_PARAMETER_SCHEMA,
+            usageGuide: AMSG2_SCHEDULE_USAGE_GUIDE,
         };
     }
     if (capability.id === TIMED_WAKE_CAPABILITY_ID) {
