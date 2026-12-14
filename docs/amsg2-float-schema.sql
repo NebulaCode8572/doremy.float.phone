@@ -163,14 +163,25 @@ begin
   end if;
 
   if (
-    select count(*) from public.amsg2_outbox o
-    join public.amsg2_fire_packs fp
-      on fp.user_id = o.user_id and fp.session_id = o.session_id
-    where o.user_id = p_user_id
-      and o.session_id = p_session_id
-      and fp.last_user_message_at is not null
-      and o.created_at > fp.last_user_message_at
-  ) >= coalesce(v_settings.max_consecutive_no_reply, 2) then
+    (
+      select count(*) from public.amsg2_outbox o
+      join public.amsg2_fire_packs fp
+        on fp.user_id = o.user_id and fp.session_id = o.session_id
+      where o.user_id = p_user_id
+        and o.session_id = p_session_id
+        and fp.last_user_message_at is not null
+        and o.created_at > fp.last_user_message_at
+    ) + (
+      select count(*) from public.amsg2_tasks t
+      join public.amsg2_fire_packs fp
+        on fp.user_id = t.user_id and fp.session_id = t.session_id
+      where t.user_id = p_user_id
+        and t.session_id = p_session_id
+        and t.status in ('pending', 'running')
+        and fp.last_user_message_at is not null
+        and t.created_at > fp.last_user_message_at
+    )
+  ) >= coalesce(v_settings.max_consecutive_no_reply, 2)
     raise exception 'AMSG2 consecutive unanswered message limit reached';
   end if;
 
