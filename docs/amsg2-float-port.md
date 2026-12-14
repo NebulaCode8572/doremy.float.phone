@@ -195,6 +195,7 @@ is SullyOS AMSG2 source, especially:
 - The AMSG2/legacy switch is read from `amsg2_user_settings.active_engine` by the authenticated `GET /api/amsg2/engine` endpoint before normal chat prompt capabilities are assembled. The browser's local setting is only a synchronous cache; it is not authoritative.
 - The existing legacy mode controls remain as they were. There is no new AMSG2 engine selector in the settings UI; switching the engine is a backend/Supabase operation.
 - If the AMSG2 settings table has not been migrated yet, the engine lookup safely defaults to `legacy`. Other lookup failures do not silently change the database state.
+- After the migration, an administrator can switch one account from the Supabase SQL editor with `select public.amsg2_set_active_engine('<ACCOUNT_ID>', 'amsg2');`; switch back with the same function and `'legacy'`. Replace the placeholder with the authenticated Float account ID. Keep the engine on `legacy` until the app deployment, runner secret, and once-per-minute cron are all verified.
 
 ## 2026-12-14 final fire-time pacing and per-user serialization
 
