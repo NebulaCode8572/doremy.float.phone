@@ -26,9 +26,13 @@ create table if not exists public.amsg2_fire_packs (
   revision bigint not null default 1 check (revision > 0),
   fire_pack jsonb not null,
   last_user_message_at timestamptz,
+  context_built_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   primary key (user_id, session_id)
 );
+
+alter table public.amsg2_fire_packs
+  add column if not exists context_built_at timestamptz not null default now();
 
 -- The currently-bound chat provider and sampling parameters are encrypted separately
 -- from the prompt pack. One profile per account/session, refreshed when the binding changes.
@@ -459,12 +463,15 @@ grant execute on function public.amsg2_set_active_engine(text,text) to service_r
 
 -- Store a new encrypted Fire Pack revision. The caller is the authenticated Next
 -- server route; user_id is never accepted directly from an untrusted browser.
+drop function if exists public.amsg2_put_fire_pack(text,text,text,jsonb,timestamptz);
+
 create or replace function public.amsg2_put_fire_pack(
   p_user_id text,
   p_session_id text,
   p_character_id text,
   p_fire_pack jsonb,
-  p_last_user_message_at timestamptz default null
+  p_last_user_message_at timestamptz default null,
+  p_context_built_at timestamptz default null
 ) returns bigint
 language plpgsql
 security definer
@@ -473,6 +480,7 @@ as $$
 declare
   v_revision bigint;
   v_settings public.amsg2_user_settings;
+  v_context_built_at timestamptz := coalesce(p_context_built_at, now());
 begin
   select * into v_settings from public.amsg2_user_settings
     where user_id = p_user_id for update;
@@ -488,24 +496,38 @@ begin
   end if;
 
   insert into public.amsg2_fire_packs (
-    user_id, session_id, character_id, revision, fire_pack, last_user_message_at, updated_at
+    user_id, session_id, character_id, revision, fire_pack,
+    last_user_message_at, context_built_at, updated_at
   ) values (
-    p_user_id, p_session_id, p_character_id, 1, p_fire_pack, p_last_user_message_at, now()
+    p_user_id, p_session_id, p_character_id, 1, p_fire_pack,
+    p_last_user_message_at, v_context_built_at, now()
   )
   on conflict (user_id, session_id) do update
     set character_id = excluded.character_id,
         revision = public.amsg2_fire_packs.revision + 1,
         fire_pack = excluded.fire_pack,
-        last_user_message_at = excluded.last_user_message_at,
+        last_user_message_at = coalesce(
+          excluded.last_user_message_at,
+          public.amsg2_fire_packs.last_user_message_at
+        ),
+        context_built_at = excluded.context_built_at,
         updated_at = now()
+    where public.amsg2_fire_packs.context_built_at <= excluded.context_built_at
   returning revision into v_revision;
+
+  -- A delayed older request is ignored instead of overwriting newer chat context.
+  if not found then
+    select revision into v_revision
+    from public.amsg2_fire_packs
+    where user_id = p_user_id and session_id = p_session_id;
+  end if;
 
   return v_revision;
 end;
 $$;
 
-revoke all on function public.amsg2_put_fire_pack(text,text,text,jsonb,timestamptz) from public, anon, authenticated;
-grant execute on function public.amsg2_put_fire_pack(text,text,text,jsonb,timestamptz) to service_role;
+revoke all on function public.amsg2_put_fire_pack(text,text,text,jsonb,timestamptz,timestamptz) from public, anon, authenticated;
+grant execute on function public.amsg2_put_fire_pack(text,text,text,jsonb,timestamptz,timestamptz) to service_role;
 
 
 -- Rebuild the role's offline self-log from the AMSG2 outbox itself. Outbox rows
