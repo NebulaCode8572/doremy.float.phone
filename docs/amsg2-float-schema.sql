@@ -135,6 +135,11 @@ begin
   if not found or v_pack.character_id <> p_character_id then
     raise exception 'A current AMSG2 fire pack is required before scheduling';
   end if;
+  -- A schedule must be created from a context pack synced during the current
+  -- chat turn, not from an old pack left behind by a previous session visit.
+  if v_pack.updated_at < now() - interval '15 minutes' then
+    raise exception 'The AMSG2 Fire Pack is stale; sync the latest chat context before scheduling';
+  end if;
 
   if not exists (
     select 1 from public.amsg2_provider_profiles p
