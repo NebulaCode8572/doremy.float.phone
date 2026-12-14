@@ -353,7 +353,7 @@ begin
   where user_id = v_task.user_id and session_id = v_task.session_id;
 
   if v_task.fire_authorized_at is null
-     or (v_last_user_message is not null and v_last_user_message > v_task.fire_authorized_at) then
+     or (v_last_user_message is not null and v_last_user_message >= v_task.fire_authorized_at) then
     update public.amsg2_tasks
       set status = 'cancelled', lease_until = null, fire_authorized_at = null,
           result_note = 'Cancelled because the user replied during generation',
