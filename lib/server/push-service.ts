@@ -27,6 +27,7 @@ export type PushMessage = {
   body: string;
   tag?: string;
   url?: string;
+  sessionId?: string;
   type?: "shortcut_command";
   commandId?: string;
   ttl?: number;
@@ -45,7 +46,7 @@ const SHELL_ENDPOINT_PREFIX = "shell:";
 /** 向安卓壳的个人频道 shellpush:<userId> 广播一条通知（尽力而为）。 */
 export async function broadcastShellNotify(
   userId: string,
-  message: { title: string; body: string; url?: string },
+  message: { title: string; body: string; url?: string; sessionId?: string },
 ): Promise<boolean> {
   const config = getSupabaseServerConfig();
   if (!config) return false;
@@ -61,7 +62,7 @@ export async function broadcastShellNotify(
         messages: [{
           topic: `shellpush:${userId}`,
           event: "notify",
-          payload: { title: message.title, body: message.body, url: message.url || "/" },
+          payload: { title: message.title, body: message.body, url: message.url || "/", sessionId: message.sessionId || "" },
         }],
       }),
       cache: "no-store",
@@ -190,6 +191,7 @@ export async function sendPushToUser(
         url: navigate,
         type: message.type || "",
         commandId: message.commandId || "",
+      sessionId: message.sessionId || "",
       },
     },
   });
