@@ -20,7 +20,11 @@ export async function consumeAmsg2Inbox(options?: { force?: boolean }): Promise<
   consuming = true;
   lastConsumeAt = Date.now();
   try {
-    const response = await fetch("/api/amsg2/inbox", {
+    const localSessions = loadChatSessions();
+    const sessionIds = localSessions.map(session => session.id).filter(Boolean);
+    if (sessionIds.length === 0) return;
+    const query = new URLSearchParams({ sessions: sessionIds.join(",") });
+    const response = await fetch(`/api/amsg2/inbox?${query.toString()}`, {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
