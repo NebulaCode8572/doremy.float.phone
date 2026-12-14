@@ -154,7 +154,7 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
     if (!rawText) throw new Error("Provider returned an empty message");
 
     // Atomic completion re-checks active_engine and writes only to AMSG2 outbox.
-    const completed = await supabaseRestFetch<boolean>("rpc/amsg2_complete_task", {
+    const completed = await supabaseRestFetch<string>("rpc/amsg2_complete_task", {
       method: "POST",
       body: JSON.stringify({
         p_task_id: task.id,
@@ -163,23 +163,23 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
       }),
     });
     if (!completed.ok) throw new Error(completed.error);
-    if (completed.data) {
-      // Push is only a wake-up hint. The durable source remains the AMSG2-only outbox.
-      try {
-        await sendPushToUser(task.user_id, {
-          title: pack.characterName || "新消息",
-          body: "有一条新的主动消息",
-          tag: "amsg2-" + task.id,
-          url: `/#open-chat=${encodeURIComponent(task.session_id)}`,
-          sessionId: task.session_id,
-          ttl: 3600,
-        }, pushSubject);
-      } catch {
-        // A missed notification must not undo a message already committed to outbox.
-      }
-      return "done";
+    if (completed.data === "deferred") return "retry";
+    if (completed.data !== "done") return "cancelled";
+
+    // Push is only a wake-up hint. The durable source remains the AMSG2-only outbox.
+    try {
+      await sendPushToUser(task.user_id, {
+        title: pack.characterName || "新消息",
+        body: "有一条新的主动消息",
+        tag: "amsg2-" + task.id,
+        url: `/#open-chat=${encodeURIComponent(task.session_id)}`,
+        sessionId: task.session_id,
+        ttl: 3600,
+      }, pushSubject);
+    } catch {
+      // A missed notification must not undo a message already committed to outbox.
     }
-    return "cancelled";
+    return "done";
   } catch (error) {
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 700);
     const failed = await supabaseRestFetch<string>("rpc/amsg2_fail_task", {
