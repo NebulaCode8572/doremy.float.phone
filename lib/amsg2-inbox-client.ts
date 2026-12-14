@@ -20,21 +20,28 @@ export async function consumeAmsg2Inbox(options?: { force?: boolean }): Promise<
   consuming = true;
   lastConsumeAt = Date.now();
   try {
-    const localSessions = loadChatSessions();
-    const sessionIds = localSessions.map(session => session.id).filter(Boolean);
+    const sessionIds = [...new Set(loadChatSessions().map(session => session.id).filter(Boolean))];
     if (sessionIds.length === 0) return;
-    const query = new URLSearchParams({ sessions: sessionIds.join(",") });
-    const response = await fetch(`/api/amsg2/inbox?${query.toString()}`, {
-      method: "GET",
-      credentials: "same-origin",
-      cache: "no-store",
-    }).catch(() => null);
-    if (!response?.ok) return;
-    const payload = await response.json().catch(() => ({})) as { ok?: boolean; entries?: Amsg2InboxEntry[] };
-    if (!payload.ok || !Array.isArray(payload.entries)) return;
+
+    // Query bounded session batches so accounts with more than 100 local chats
+    // cannot permanently starve sessions that sort after the old hard cap.
+    const entries: Amsg2InboxEntry[] = [];
+    for (let offset = 0; offset < sessionIds.length; offset += 50) {
+      const query = new URLSearchParams({ sessions: sessionIds.slice(offset, offset + 50).join(",") });
+      const response = await fetch(`/api/amsg2/inbox?${query.toString()}`, {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      }).catch(() => null);
+      if (!response?.ok) break;
+      const payload = await response.json().catch(() => ({})) as { ok?: boolean; entries?: Amsg2InboxEntry[] };
+      if (!payload.ok || !Array.isArray(payload.entries)) break;
+      entries.push(...payload.entries);
+    }
+    entries.sort((a, b) => a.created_at.localeCompare(b.created_at));
 
     const acknowledged: string[] = [];
-    for (const entry of payload.entries) {
+    for (const entry of entries) {
       try {
         const sessionId = typeof entry.session_id === "string" ? entry.session_id : "";
         if (!sessionId || !loadChatSessions().some(session => session.id === sessionId)) continue;
