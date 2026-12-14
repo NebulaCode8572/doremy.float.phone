@@ -86,6 +86,37 @@ export function saveProactiveMessageSettings(settings: ProactiveMessageSettings)
     }).catch(error => console.warn("[AMSG2] Engine state sync failed:", error));
 }
 
+/** Apply the server-owned engine choice without writing it back to the server. */
+export function applyServerProactiveMessageEngine(engine: ProactiveMessageEngine): void {
+    if (typeof window === "undefined") return;
+    const current = loadProactiveMessageSettings();
+    kvSet(PROACTIVE_MESSAGE_SETTINGS_KEY, JSON.stringify({ ...current, engine }));
+}
+
+/** Supabase is authoritative; local storage is only a cache for synchronous tool filters. */
+export async function syncProactiveMessageEngineFromServer(): Promise<boolean> {
+    if (typeof window === "undefined") return false;
+    try {
+        const response = await fetch("/api/amsg2/engine", {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+        });
+        if (!response.ok) throw new Error(`Engine lookup failed (${response.status})`);
+        const payload = await response.json() as { ok?: boolean; engine?: ProactiveMessageEngine };
+        if (!payload.ok || (payload.engine !== "legacy" && payload.engine !== "amsg2")) {
+            throw new Error("Engine lookup returned an invalid state");
+        }
+        applyServerProactiveMessageEngine(payload.engine);
+        return true;
+    } catch (error) {
+        // Fail closed: a stale local legacy preference must not create legacy reservations.
+        applyServerProactiveMessageEngine("amsg2");
+        console.warn("[AMSG2] Server engine lookup failed; proactive scheduling is blocked until context sync.", error);
+        return false;
+    }
+}
+
 function loadActivity(): AutonomousProactiveActivity[] {
     if (typeof window === "undefined") return [];
     try {
