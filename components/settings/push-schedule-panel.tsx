@@ -46,15 +46,6 @@ export function PushSchedulePanel() {
 
     useEffect(() => { setProactiveSettings(loadProactiveMessageSettings()); }, []);
 
-    const changeProactiveEngine = (engine: ProactiveMessageSettings["engine"]) => {
-        // AMSG2 is intentionally not selectable until its isolated cloud runner and
-        // inbox are deployed. This prevents a dead-end mode switch during development.
-        if (engine === "amsg2") return;
-        const next = { ...proactiveSettings, engine: "legacy" as const };
-        saveProactiveMessageSettings(next);
-        setProactiveSettings(next);
-    };
-
     const changeProactiveMode = (mode: ProactiveMessageSettings["mode"]) => {
         const next = { ...proactiveSettings, mode };
         saveProactiveMessageSettings(next);
@@ -138,35 +129,20 @@ export function PushSchedulePanel() {
         <div className="flex flex-col gap-3 rounded-[16px] bg-black/[0.03] p-3.5">
             <section className="flex flex-col gap-2 rounded-[12px] bg-white/70 p-3">
                 <div className="flex flex-col">
-                    <span className="menu-label">主动联系线路</span>
-                    <span className="menu-desc !mt-0">旧版和新版是两套独立系统，同一时间只能启用一套。</span>
+                    <span className="menu-label">主动联系模式</span>
+                    <span className="menu-desc !mt-0">旧版主动联系仍沿用原有策略；新版线路由服务端独立配置。</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                    <button type="button" onClick={() => changeProactiveEngine("legacy")} aria-pressed={proactiveSettings.engine === "legacy"} className={`rounded-[10px] border px-3 py-2 text-left text-[calc(13px*var(--app-text-scale,1))] font-semibold transition ${proactiveSettings.engine === "legacy" ? "border-blue-500 bg-blue-500/10 text-blue-700" : "border-black/10 bg-white text-gray-600"}`}>
-                        旧版主动联系
-                        <span className="mt-1 block text-[calc(11px*var(--app-text-scale,1))] font-normal opacity-75">原有稍后主动联系工具与横幅</span>
+                    <button type="button" onClick={() => changeProactiveMode("scheduled")} aria-pressed={proactiveSettings.mode === "scheduled"} className={`rounded-[10px] border px-3 py-2 text-left text-[calc(13px*var(--app-text-scale,1))] font-semibold transition ${proactiveSettings.mode === "scheduled" ? "border-blue-500 bg-blue-500/10 text-blue-700" : "border-black/10 bg-white text-gray-600"}`}>
+                        定时主动
+                        <span className="mt-1 block text-[calc(11px*var(--app-text-scale,1))] font-normal opacity-75">沿用旧版规则</span>
                     </button>
-                    <button type="button" disabled aria-disabled="true" className="rounded-[10px] border border-black/10 bg-gray-100 px-3 py-2 text-left text-[calc(13px*var(--app-text-scale,1))] font-semibold text-gray-400">
-                        新版 AMSG2
-                        <span className="mt-1 block text-[calc(11px*var(--app-text-scale,1))] font-normal opacity-75">独立云端链路接入中，暂不可启用</span>
+                    <button type="button" onClick={() => changeProactiveMode("autonomous")} aria-pressed={proactiveSettings.mode === "autonomous"} className={`rounded-[10px] border px-3 py-2 text-left text-[calc(13px*var(--app-text-scale,1))] font-semibold transition ${proactiveSettings.mode === "autonomous" ? "border-blue-500 bg-blue-500/10 text-blue-700" : "border-black/10 bg-white text-gray-600"}`}>
+                        AI 自主选择
+                        <span className="mt-1 block text-[calc(11px*var(--app-text-scale,1))] font-normal opacity-75">仍使用旧版工具</span>
                     </button>
                 </div>
-                {proactiveSettings.engine === "legacy" && <>
-                    <div className="pt-1 text-[calc(11px*var(--app-text-scale,1))] font-medium text-gray-500">旧版内部策略</div>
-                    <div className="grid grid-cols-2 gap-2">
-                        <button type="button" onClick={() => changeProactiveMode("scheduled")} aria-pressed={proactiveSettings.mode === "scheduled"} className={`rounded-[10px] border px-3 py-2 text-left text-[calc(13px*var(--app-text-scale,1))] font-semibold transition ${proactiveSettings.mode === "scheduled" ? "border-blue-500 bg-blue-500/10 text-blue-700" : "border-black/10 bg-white text-gray-600"}`}>
-                            定时主动
-                            <span className="mt-1 block text-[calc(11px*var(--app-text-scale,1))] font-normal opacity-75">沿用旧版规则</span>
-                        </button>
-                        <button type="button" onClick={() => changeProactiveMode("autonomous")} aria-pressed={proactiveSettings.mode === "autonomous"} className={`rounded-[10px] border px-3 py-2 text-left text-[calc(13px*var(--app-text-scale,1))] font-semibold transition ${proactiveSettings.mode === "autonomous" ? "border-blue-500 bg-blue-500/10 text-blue-700" : "border-black/10 bg-white text-gray-600"}`}>
-                            AI 自主选择
-                            <span className="mt-1 block text-[calc(11px*var(--app-text-scale,1))] font-normal opacity-75">仍使用旧版工具</span>
-                        </button>
-                    </div>
-                </>}
                 {proactiveSettings.mode === "autonomous" && (
-                    <p className="text-[calc(11px*var(--app-text-scale,1))] leading-relaxed text-gray-500">频率保护：每天不限条数，至少间隔 {proactiveSettings.minIntervalHours} 小时；同一聊天在你未回复前最多连续联系 {proactiveSettings.maxConsecutiveNoReply} 次。AI 可以选择不安排。还需要在「工具箱」中启用「稍后主动联系」能力。</p>
-                )}
             </section>
             <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-col">
