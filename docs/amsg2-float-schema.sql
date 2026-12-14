@@ -277,6 +277,7 @@ begin
         set status = 'running',
             attempts = attempts + 1,
             lease_until = now() + interval '5 minutes',
+            fire_authorized_at = null,
             updated_at = now()
         where id = v_task.id
         returning * into v_task;
@@ -442,7 +443,8 @@ begin
 
   if v_engine = 'legacy' then
     update public.amsg2_tasks
-      set status = 'cancelled', result_note = 'AMSG2 disabled by engine switch', updated_at = now()
+      set status = 'cancelled', fire_authorized_at = null,
+          result_note = 'AMSG2 disabled by engine switch', updated_at = now()
       where user_id = p_user_id and status in ('pending', 'running');
   end if;
   return v_engine;
@@ -680,20 +682,20 @@ begin
   select * into v_task from public.amsg2_tasks where id = p_task_id for update;
   if not found or v_task.status <> 'running' then return 'not_running'; end if;
   if v_active is distinct from 'amsg2' then
-    update public.amsg2_tasks set status = 'cancelled', lease_until = null,
+    update public.amsg2_tasks set status = 'cancelled', lease_until = null, fire_authorized_at = null,
       result_note = 'AMSG2 disabled during execution', updated_at = now()
       where id = p_task_id;
     return 'cancelled';
   end if;
 
   if v_task.attempts < greatest(1, least(coalesce(p_max_attempts, 3), 5)) then
-    update public.amsg2_tasks set status = 'pending', lease_until = null,
+    update public.amsg2_tasks set status = 'pending', lease_until = null, fire_authorized_at = null,
       result_note = left(coalesce(p_error, 'runner failed'), 500), updated_at = now()
       where id = p_task_id;
     return 'retry';
   end if;
 
-  update public.amsg2_tasks set status = 'failed', lease_until = null,
+  update public.amsg2_tasks set status = 'failed', lease_until = null, fire_authorized_at = null,
     result_note = left(coalesce(p_error, 'runner failed'), 500), updated_at = now()
     where id = p_task_id;
   return 'failed';
@@ -723,12 +725,12 @@ begin
   select * into v_task from public.amsg2_tasks where id = p_task_id for update;
   if not found or v_task.status <> 'running' then return false; end if;
   if v_active is distinct from 'amsg2' then
-    update public.amsg2_tasks set status = 'cancelled', lease_until = null,
+    update public.amsg2_tasks set status = 'cancelled', lease_until = null, fire_authorized_at = null,
       result_note = 'AMSG2 disabled before skip completion', updated_at = now()
       where id = p_task_id;
     return false;
   end if;
-  update public.amsg2_tasks set status = 'done', lease_until = null,
+  update public.amsg2_tasks set status = 'done', lease_until = null, fire_authorized_at = null,
     result_note = 'character chose not to send', updated_at = now()
     where id = p_task_id;
   return true;
