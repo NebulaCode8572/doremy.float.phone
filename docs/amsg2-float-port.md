@@ -161,3 +161,16 @@ is SullyOS AMSG2 source, especially:
   is not acknowledged or allowed to occupy the first page and starve messages belonging
   to sessions available on that device. Another device with the matching chat can still
   pull and acknowledge its own rows.
+
+
+## 2026-12-14 claim/engine-switch race protection
+
+- The SQL claim RPC now locks the per-user engine setting before locking a due task,
+  using the same lock order as engine switching and task completion/skip/failure.
+- Claiming and switching away from AMSG2 therefore serialize: if the switch wins,
+  the task is cancelled and cannot be claimed; if the claim wins, the switch waits
+  and then cancels the claimed task. Completion still independently checks the
+  active engine before writing to the AMSG2 outbox.
+- The claim query only locks settings rows that currently have due work, avoiding
+  unnecessary locks on idle AMSG2 accounts.
+- This is a draft SQL migration update; it has not been executed against Supabase.
