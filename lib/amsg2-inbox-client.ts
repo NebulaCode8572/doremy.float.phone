@@ -1,5 +1,5 @@
 import { parseAndSaveResponse } from "@/lib/follow-up-service";
-import { loadChatSessions } from "@/lib/chat-storage";
+import { loadChatMessagesAsync, loadChatSessions } from "@/lib/chat-storage";
 
 type Amsg2InboxEntry = {
   id: string;
@@ -79,6 +79,9 @@ export async function consumeAmsg2Inbox(options?: { force?: boolean }): Promise<
           acknowledged.push(entry.id);
           continue;
         }
+        // Hydrate the full local session first so an existing stable message ID
+        // keeps its original order and a prior cache-only write can be retried.
+        await loadChatMessagesAsync(sessionId);
         // Always replay the idempotent stable-ID write, even after a prior ACK
         // failure. This also repairs a cache-only message left by a failed IDB put.
         const result = await parseAndSaveResponse(
