@@ -152,7 +152,7 @@ begin
   if exists (
     select 1 from public.amsg2_outbox o
     where o.user_id = p_user_id
-      and o.created_at > now() - interval '60 minutes'
+      and abs(extract(epoch from (o.created_at - p_fire_at))) < 3600
   ) or exists (
     select 1 from public.amsg2_tasks t
     where t.user_id = p_user_id
