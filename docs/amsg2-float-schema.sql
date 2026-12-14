@@ -83,6 +83,11 @@ create table if not exists public.amsg2_outbox (
 create index if not exists amsg2_outbox_user_idx
   on public.amsg2_outbox (user_id, consumed_at, created_at);
 
+-- A task may produce at most one durable outbox row, even if a worker retries
+-- completion after a network timeout or an acknowledgement is lost.
+create unique index if not exists amsg2_outbox_task_uidx
+  on public.amsg2_outbox (task_id);
+
 alter table public.amsg2_user_settings enable row level security;
 alter table public.amsg2_fire_packs enable row level security;
 alter table public.amsg2_provider_profiles enable row level security;
@@ -285,6 +290,8 @@ as $$
 declare
   v_task public.amsg2_tasks;
   v_active text;
+  v_existing public.amsg2_outbox;
+  v_inserted_id text;
 begin
   select * into v_task from public.amsg2_tasks where id = p_task_id;
   if not found then return false; end if;
@@ -294,7 +301,15 @@ begin
     where user_id = v_task.user_id for update;
 
   select * into v_task from public.amsg2_tasks where id = p_task_id for update;
-  if not found or v_task.status <> 'running' then return false; end if;
+  if not found then return false; end if;
+
+  -- Idempotent recovery: if the outbox commit succeeded but the caller lost its
+  -- response, a repeated completion confirms the already-persisted task result.
+  if v_task.status = 'done' then
+    select * into v_existing from public.amsg2_outbox where task_id = p_task_id;
+    return found;
+  end if;
+  if v_task.status <> 'running' then return false; end if;
   if v_active is distinct from 'amsg2' then
     update public.amsg2_tasks
       set status = 'cancelled', result_note = 'AMSG2 disabled before delivery', updated_at = now()
@@ -319,7 +334,19 @@ begin
       'character_id', v_task.character_id
     )
   )
-  on conflict (id) do nothing;
+  on conflict (task_id) do nothing
+  returning id into v_inserted_id;
+
+  if v_inserted_id is null then
+    -- Another completion already persisted this task. Do not mistake an
+    -- unrelated primary-key collision for a successful delivery.
+    select * into v_existing from public.amsg2_outbox where task_id = p_task_id;
+    if not found
+       or v_existing.user_id <> v_task.user_id
+       or v_existing.session_id <> v_task.session_id then
+      raise exception 'AMSG2 outbox task identity conflict';
+    end if;
+  end if;
 
   update public.amsg2_tasks
     set status = 'done', lease_until = null, result_note = 'generated and persisted to AMSG2 outbox', updated_at = now()
