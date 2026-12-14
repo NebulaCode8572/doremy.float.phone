@@ -24,7 +24,7 @@ insert into amsg2_test_fixture (user_id, session_id, character_id, task_id, cont
   clock_timestamp()
 );
 
-select extensions.plan(38);
+select extensions.plan(42);
 
 -- 1. All private AMSG2 tables must have RLS enabled.
 select extensions.ok((
@@ -388,6 +388,54 @@ select extensions.throws_ok(
   'P0001', 'Invalid AMSG2 device identifier',
   'invalid installation identifiers are rejected'
 );
+
+-- 32-35. A user reply on any installation cancels this session's AMSG2 work.
+select public.amsg2_set_active_engine((select user_id from amsg2_test_fixture), 'amsg2');
+update public.amsg2_fire_packs
+set last_user_message_at = now() - interval '2 hours'
+where user_id = (select user_id from amsg2_test_fixture)
+  and session_id = (select session_id from amsg2_test_fixture);
+insert into public.amsg2_tasks (
+  id, user_id, session_id, character_id, fire_at, fire_pack_revision
+) values (
+  'activity-cancel-' || gen_random_uuid()::text,
+  (select user_id from amsg2_test_fixture),
+  (select session_id from amsg2_test_fixture),
+  (select character_id from amsg2_test_fixture),
+  now() + interval '2 hours',
+  2
+);
+select extensions.is(
+  public.amsg2_record_user_activity(
+    (select user_id from amsg2_test_fixture),
+    (select session_id from amsg2_test_fixture)
+  ),
+  true,
+  'server records user activity for the active AMSG2 account'
+);
+select extensions.is(
+  (select status from public.amsg2_tasks
+   where id like 'activity-cancel-%'
+     and user_id = (select user_id from amsg2_test_fixture)
+   order by created_at desc limit 1),
+  'cancelled'::text,
+  'user activity cancels pending tasks in the matching session'
+);
+select extensions.ok((
+  select last_user_message_at > now() - interval '1 minute'
+  from public.amsg2_fire_packs
+  where user_id = (select user_id from amsg2_test_fixture)
+    and session_id = (select session_id from amsg2_test_fixture)
+), 'user activity timestamp uses recent server time');
+select extensions.is(
+  public.amsg2_record_user_activity(
+    'another-account-' || gen_random_uuid()::text,
+    (select session_id from amsg2_test_fixture)
+  ),
+  false,
+  'user activity cannot affect a different account'
+);
+select public.amsg2_set_active_engine((select user_id from amsg2_test_fixture), 'legacy');
 
 select * from extensions.finish();
 rollback;
