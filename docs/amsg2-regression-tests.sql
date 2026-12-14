@@ -24,7 +24,7 @@ insert into amsg2_test_fixture (user_id, session_id, character_id, task_id, cont
   clock_timestamp()
 );
 
-select extensions.plan(28);
+select extensions.plan(30);
 
 -- 1. All private AMSG2 tables must have RLS enabled.
 select extensions.ok((
@@ -222,6 +222,16 @@ select extensions.is(
   public.amsg2_fail_task((select task_id from amsg2_test_fixture), (select first_claim_token from amsg2_test_fixture), 'stale worker', 3),
   'not_running'::text,
   'stale worker cannot fail or mutate the reclaimed task'
+);
+select extensions.is(
+  public.amsg2_complete_task((select task_id from amsg2_test_fixture), (select first_claim_token from amsg2_test_fixture), 'stale content', 'outbox-stale'),
+  'not_running'::text,
+  'stale worker cannot commit a generated message'
+);
+select extensions.is(
+  public.amsg2_skip_task((select task_id from amsg2_test_fixture), (select first_claim_token from amsg2_test_fixture)),
+  false,
+  'stale worker cannot skip a reclaimed task'
 );
 
 -- 15. The current claim passes the final gate.
