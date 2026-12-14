@@ -22,7 +22,7 @@ insert into amsg2_test_fixture values (
   clock_timestamp()
 );
 
-select extensions.plan(23);
+select extensions.plan(24);
 
 -- 1. All private AMSG2 tables must have RLS enabled.
 select extensions.ok((
