@@ -128,6 +128,15 @@ begin
     raise exception 'A current AMSG2 fire pack is required before scheduling';
   end if;
 
+  if not exists (
+    select 1 from public.amsg2_provider_profiles p
+    where p.user_id = p_user_id
+      and p.session_id = p_session_id
+      and p.character_id = p_character_id
+  ) then
+    raise exception 'The current bound chat provider profile must sync before scheduling';
+  end if;
+
   insert into public.amsg2_tasks (
     id, user_id, session_id, character_id, fire_at, intent,
     announce_mode, fire_pack_revision
