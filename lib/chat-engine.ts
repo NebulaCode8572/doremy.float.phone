@@ -63,6 +63,7 @@ import { extractFinishReason } from "./api-helpers";
 import { fetchLlmPayload } from "./llm-http";
 import { loadProactiveMessageSettings, syncProactiveMessageEngineFromServer } from "./proactive-message-settings";
 import { syncAmsg2ProviderProfile } from "./amsg2-provider-profile-client";
+import { notifyAmsg2UserActivity } from "./amsg2-task-client";
 import { syncAmsg2FirePack } from "./amsg2-fire-pack-client";
 import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
@@ -2805,6 +2806,7 @@ async function generateChatCompletionCore(
                 messages: llmMessages,
                 lastUserMessageAt: Number.isFinite(lastUserMessageAt) ? lastUserMessageAt : null,
             }),
+            ...(lastUserMessage ? [notifyAmsg2UserActivity(session.id)] : []),
         ]);
         const syncReady = syncResults.every(result => result.status === "fulfilled");
         setAmsg2ContextSyncReady(session.id, syncReady);
