@@ -487,3 +487,36 @@ $$;
 
 revoke all on function public.amsg2_fail_task(text,text,integer) from public, anon, authenticated;
 grant execute on function public.amsg2_fail_task(text,text,integer) to service_role;
+
+
+-- AMSG2 auto mode may decide that no message is appropriate. Mark that task as
+-- completed without creating an outbox row or touching the legacy delivery path.
+create or replace function public.amsg2_skip_task(p_task_id text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_task public.amsg2_tasks;
+  v_active text;
+begin
+  select * into v_task from public.amsg2_tasks where id = p_task_id for update;
+  if not found or v_task.status <> 'running' then return false; end if;
+  select active_engine into v_active from public.amsg2_user_settings
+    where user_id = v_task.user_id for update;
+  if v_active is distinct from 'amsg2' then
+    update public.amsg2_tasks set status = 'cancelled', lease_until = null,
+      result_note = 'AMSG2 disabled before skip completion', updated_at = now()
+      where id = p_task_id;
+    return false;
+  end if;
+  update public.amsg2_tasks set status = 'done', lease_until = null,
+    result_note = 'character chose not to send', updated_at = now()
+    where id = p_task_id;
+  return true;
+end;
+$$;
+
+revoke all on function public.amsg2_skip_task(text) from public, anon, authenticated;
+grant execute on function public.amsg2_skip_task(text) to service_role;
