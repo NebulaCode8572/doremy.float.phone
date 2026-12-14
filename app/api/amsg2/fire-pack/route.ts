@@ -56,6 +56,9 @@ export async function PUT(request: Request) {
         p_session_id: sessionId,
         p_character_id: characterId,
         p_fire_pack: encryptedPack,
+        p_last_user_message_at: Number.isFinite(Number(record.lastUserMessageAt)) && record.lastUserMessageAt !== null
+          ? new Date(Number(record.lastUserMessageAt)).toISOString()
+          : null,
       }),
     });
     if (!stored.ok) {
