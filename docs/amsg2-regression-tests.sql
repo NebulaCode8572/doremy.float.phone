@@ -24,7 +24,7 @@ insert into amsg2_test_fixture (user_id, session_id, character_id, task_id, cont
   clock_timestamp()
 );
 
-select extensions.plan(42);
+select extensions.plan(45);
 
 -- 1. All private AMSG2 tables must have RLS enabled.
 select extensions.ok((
@@ -402,7 +402,40 @@ select extensions.is(
   ), 0, 'another account cannot acknowledge this outbox row'
 );
 
--- 35-38. A user reply cancels this session's AMSG2 work.
+-- 35-36. Transient runner failures back off instead of retrying on every cron tick.
+update amsg2_test_fixture set task_id = 'retry-' || gen_random_uuid()::text;
+select public.amsg2_create_task(
+  (select task_id from amsg2_test_fixture),
+  (select user_id from amsg2_test_fixture),
+  (select session_id from amsg2_test_fixture),
+  (select character_id from amsg2_test_fixture),
+  now() + interval '2 hours'
+);
+update public.amsg2_tasks set fire_at = now() - interval '1 minute'
+where id = (select task_id from amsg2_test_fixture);
+select public.amsg2_claim_due_tasks(1);
+select extensions.is(
+  public.amsg2_fail_task(
+    (select task_id from amsg2_test_fixture),
+    (select claim_token from public.amsg2_tasks where id = (select task_id from amsg2_test_fixture)),
+    'temporary provider outage',
+    3
+  ),
+  'retry'::text,
+  'transient provider failure is retryable'
+);
+select extensions.is(
+  (select status from public.amsg2_tasks where id = (select task_id from amsg2_test_fixture)),
+  'pending'::text,
+  'retry returns the task to pending'
+);
+select extensions.ok(
+  (select fire_at > now() + interval '45 seconds'
+   from public.amsg2_tasks where id = (select task_id from amsg2_test_fixture)),
+  'first retry is delayed by exponential backoff rather than immediately due'
+);
+
+-- 38-41. A user reply cancels this session's AMSG2 work.
 select public.amsg2_set_active_engine((select user_id from amsg2_test_fixture), 'amsg2');
 update public.amsg2_fire_packs
 set last_user_message_at = now() - interval '2 hours'
