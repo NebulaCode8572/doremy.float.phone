@@ -15,13 +15,23 @@ let lastConsumeAt = 0;
 const CHECK_INTERVAL_MS = 60_000;
 const DEVICE_ID_STORAGE_KEY = "amsg2_delivery_device_id_v1";
 
+function createAmsg2DeviceUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return createAmsg2DeviceUuid();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, token => {
+    const random = Math.floor(Math.random() * 16);
+    return (token === "x" ? random : (random & 0x3) | 0x8).toString(16);
+  });
+}
+
 function getAmsg2DeviceId(): string {
   try {
     const stored = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY) || "";
     if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(stored)) {
       return stored;
     }
-    const created = crypto.randomUUID();
+    const created = createAmsg2DeviceUuid();
     window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
     return created;
   } catch {
