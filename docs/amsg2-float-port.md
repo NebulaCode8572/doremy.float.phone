@@ -152,3 +152,12 @@ is SullyOS AMSG2 source, especially:
   a successful current chat turn refreshes the pack before the model can schedule.
 - This remains a draft migration change until the SQL is applied to the user's Supabase
   project.
+
+
+## 2026-12-14 multi-device inbox isolation
+
+- The AMSG2 inbox pull now includes the chat session IDs present on the current device.
+  The server filters only to those sessions, so an unrecognized session on one device
+  is not acknowledged or allowed to occupy the first page and starve messages belonging
+  to sessions available on that device. Another device with the matching chat can still
+  pull and acknowledge its own rows.
