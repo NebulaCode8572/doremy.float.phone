@@ -215,7 +215,7 @@ update public.amsg2_tasks
 set fire_at = now() - interval '1 minute'
 where id = (select task_id from amsg2_test_fixture);
 
--- 13-14. Claim is atomic and increments attempts exactly once.
+-- 15-16. Claim is atomic and increments attempts exactly once.
 select extensions.is(
   (select count(*)::integer from public.amsg2_claim_due_tasks(1)),
   1,
@@ -260,14 +260,14 @@ select extensions.is(
   'stale worker cannot skip a reclaimed task'
 );
 
--- 15. The current claim passes the final gate.
+-- 17. The current claim passes the final gate.
 select extensions.is(
   public.amsg2_authorize_fire_task((select task_id from amsg2_test_fixture), (select second_claim_token from amsg2_test_fixture)),
   'allowed'::text,
   'current worker receives fire authorization'
 );
 
--- 16. A user message arriving during generation cancels the send.
+-- 18. A user message arriving during generation cancels the send.
 update public.amsg2_fire_packs
 set last_user_message_at = clock_timestamp()
 where user_id = (select user_id from amsg2_test_fixture)
@@ -278,7 +278,7 @@ select extensions.is(
   'new user reply cancels generated proactive content'
 );
 
--- 17. The cancelled task leaves no outbox row.
+-- 19. The cancelled task leaves no outbox row.
 select extensions.is(
   (select count(*)::integer from public.amsg2_outbox where task_id = (select task_id from amsg2_test_fixture)),
   0,
@@ -311,28 +311,28 @@ select extensions.is(
   'second eligible task receives fire authorization'
 );
 
--- 18. Completion persists the message and marks the task done.
+-- 20. Completion persists the message and marks the task done.
 select extensions.is(
   public.amsg2_complete_task((select task_id from amsg2_test_fixture), (select claim_token from public.amsg2_tasks where id = (select task_id from amsg2_test_fixture)), 'hello from AMSG2', 'outbox-success'),
   'done'::text,
   'successful completion commits to AMSG2 outbox'
 );
 
--- 19. A repeated completion is idempotent.
+-- 21. A repeated completion is idempotent.
 select extensions.is(
   public.amsg2_complete_task((select task_id from amsg2_test_fixture), (select claim_token from public.amsg2_tasks where id = (select task_id from amsg2_test_fixture)), 'duplicate body', 'outbox-duplicate'),
   'done'::text,
   'repeated completion confirms the existing durable result'
 );
 
--- 20. The unique task index keeps exactly one outbox row.
+-- 22. The unique task index keeps exactly one outbox row.
 select extensions.is(
   (select count(*)::integer from public.amsg2_outbox where task_id = (select task_id from amsg2_test_fixture)),
   1,
   'repeated completion creates no duplicate outbox row'
 );
 
--- 21. Engine switch cancels pending/running AMSG2 work without touching outbox.
+-- 23. Engine switch cancels pending/running AMSG2 work without touching outbox.
 insert into public.amsg2_tasks (
   id, user_id, session_id, character_id, fire_at, fire_pack_revision
 ) values (
@@ -350,21 +350,21 @@ select extensions.is(
   'switching to legacy cancels pending AMSG2 tasks'
 );
 
--- 22. Legacy switching does not delete the already committed AMSG2 outbox row.
+-- 24. Legacy switching does not delete the already committed AMSG2 outbox row.
 select extensions.is(
   (select count(*)::integer from public.amsg2_outbox where user_id = (select user_id from amsg2_test_fixture)),
   1,
   'engine switch preserves durable AMSG2 outbox history'
 );
 
--- 23. The configured defaults preserve no daily cap and a 60-minute minimum.
+-- 25. The configured defaults preserve no daily cap and a 60-minute minimum.
 select extensions.ok((
   select daily_limit = 0 and min_interval_minutes >= 60
   from public.amsg2_user_settings
   where user_id = (select user_id from amsg2_test_fixture)
 ), 'settings enforce no daily cap and at least a one-hour interval');
 
--- 24-28. Single-installation inbox import and acknowledgement.
+-- 26-31. Single-installation inbox import and acknowledgement.
 select extensions.is(
   (select count(*)::integer from public.amsg2_get_inbox(
     (select user_id from amsg2_test_fixture),
@@ -402,7 +402,7 @@ select extensions.is(
   ), 0, 'another account cannot acknowledge this outbox row'
 );
 
--- 32-35. A user reply on any installation cancels this session's AMSG2 work.
+-- 35-38. A user reply cancels this session's AMSG2 work.
 select public.amsg2_set_active_engine((select user_id from amsg2_test_fixture), 'amsg2');
 update public.amsg2_fire_packs
 set last_user_message_at = now() - interval '2 hours'
