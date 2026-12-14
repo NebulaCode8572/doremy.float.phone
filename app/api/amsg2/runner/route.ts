@@ -1,0 +1,182 @@
+import { NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
+
+import { buildProviderRequest, parseProviderResponse, type LlmRequestMessage } from "@/lib/llm-provider-adapter";
+import { renderAmsg2FirePack, type Amsg2FirePack, type Amsg2SelfLogEntry } from "@/lib/amsg2-fire-pack";
+import type { ApiConfig, PresetConfig } from "@/lib/settings-types";
+import {
+  decryptAmsg2FirePack,
+  decryptAmsg2ProviderProfile,
+  type Amsg2EncryptedPack,
+} from "@/lib/server/amsg2-fire-pack-crypto";
+import { getOrCreatePushPayloadKey } from "@/lib/server/push-service";
+import { encodeSupabaseFilter, formatSupabaseRestError, getSupabaseServerConfig, supabaseRestFetch } from "@/lib/server/supabase-rest";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+type ClaimedTask = {
+  id: string;
+  user_id: string;
+  session_id: string;
+  character_id: string;
+  fire_at: string;
+  intent: string;
+  announce_mode: "silent" | "chat_bubble";
+  attempts: number;
+};
+
+type EncryptedRow = {
+  character_id: string;
+  fire_pack?: Amsg2EncryptedPack;
+  provider_profile?: Amsg2EncryptedPack;
+};
+
+type ProviderProfile = {
+  v: 1;
+  sessionId: string;
+  characterId: string;
+  apiConfig: ApiConfig;
+  preset: Partial<PresetConfig>;
+};
+
+function isAuthorized(request: Request): boolean {
+  const expected = process.env.AMSG2_RUNNER_SECRET || "";
+  const supplied = request.headers.get("x-amsg2-runner-secret") || "";
+  if (expected.length < 24 || supplied.length !== expected.length) return false;
+  return timingSafeEqual(Buffer.from(supplied), Buffer.from(expected));
+}
+
+async function readEngine(userId: string): Promise<string> {
+  const result = await supabaseRestFetch<Array<{ active_engine: string }>>(
+    `amsg2_user_settings?user_id=eq.${encodeSupabaseFilter(userId)}&select=active_engine&limit=1`,
+  );
+  if (!result.ok) throw new Error(result.error);
+  return result.data[0]?.active_engine || "legacy";
+}
+
+async function processTask(task: ClaimedTask, key: string): Promise<"done" | "cancelled" | "retry" | "failed"> {
+  try {
+    if (await readEngine(task.user_id) !== "amsg2") {
+      await supabaseRestFetch("rpc/amsg2_fail_task", {
+        method: "POST",
+        body: JSON.stringify({ p_task_id: task.id, p_error: "AMSG2 is no longer active", p_max_attempts: 1 }),
+      });
+      return "cancelled";
+    }
+
+    const [packResult, profileResult, logResult] = await Promise.all([
+      supabaseRestFetch<EncryptedRow[]>(
+        `amsg2_fire_packs?user_id=eq.${encodeSupabaseFilter(task.user_id)}&session_id=eq.${encodeSupabaseFilter(task.session_id)}&select=character_id,fire_pack&limit=1`,
+      ),
+      supabaseRestFetch<EncryptedRow[]>(
+        `amsg2_provider_profiles?user_id=eq.${encodeSupabaseFilter(task.user_id)}&session_id=eq.${encodeSupabaseFilter(task.session_id)}&select=character_id,provider_profile&limit=1`,
+      ),
+      supabaseRestFetch<Array<{ raw_text: string; created_at: string }>>("rpc/amsg2_get_self_log", {
+        method: "POST",
+        body: JSON.stringify({ p_user_id: task.user_id, p_session_id: task.session_id, p_limit: 6 }),
+      }),
+    ]);
+    if (!packResult.ok) throw new Error(packResult.error);
+    if (!profileResult.ok) throw new Error(profileResult.error);
+    if (!logResult.ok) throw new Error(logResult.error);
+    const packRow = packResult.data[0];
+    const profileRow = profileResult.data[0];
+    if (!packRow?.fire_pack || packRow.character_id !== task.character_id) throw new Error("Current Fire Pack is missing or belongs to another character");
+    if (!profileRow?.provider_profile || profileRow.character_id !== task.character_id) throw new Error("Current bound chat provider profile is missing");
+
+    const packJson = decryptAmsg2FirePack(packRow.fire_pack, key, task.user_id, task.session_id);
+    const pack = JSON.parse(packJson) as Amsg2FirePack;
+    const profileJson = decryptAmsg2ProviderProfile(profileRow.provider_profile, key, task.user_id, task.session_id);
+    const profile = JSON.parse(profileJson) as ProviderProfile;
+    if (pack.version !== 1 || pack.sessionId !== task.session_id || pack.characterId !== task.character_id) {
+      throw new Error("Fire Pack identity or version mismatch");
+    }
+    if (profile.v !== 1 || profile.sessionId !== task.session_id || profile.characterId !== task.character_id) {
+      throw new Error("Provider profile identity or version mismatch");
+    }
+
+    const selfLog: Amsg2SelfLogEntry[] = logResult.data.map(row => ({
+      text: row.raw_text,
+      createdAt: Date.parse(row.created_at) || Date.now(),
+    }));
+    const rendered = renderAmsg2FirePack(pack, {
+      now: Date.now(),
+      taskInstruction: task.intent,
+      selfLog,
+    });
+    const messages: LlmRequestMessage[] = rendered
+      .filter(message => ["system", "user", "assistant"].includes(message.role))
+      .map(message => ({
+        role: message.role as "system" | "user" | "assistant",
+        content: message.content,
+      }));
+
+    const config = profile.apiConfig;
+    if (!config?.apiKey || !config.defaultModel || !config.provider) throw new Error("Stored provider profile is incomplete");
+    const preset = profile.preset as PresetConfig;
+    const providerRequest = buildProviderRequest(config, preset, messages);
+    const response = await fetch(providerRequest.url, {
+      method: "POST",
+      headers: providerRequest.headers,
+      body: JSON.stringify(providerRequest.body),
+      signal: AbortSignal.timeout(45_000),
+      cache: "no-store",
+    });
+    const responseText = await response.text();
+    if (!response.ok) throw new Error(`Provider returned HTTP ${response.status}: ${responseText.slice(0, 700)}`);
+    let responseData: unknown;
+    try { responseData = JSON.parse(responseText); }
+    catch { throw new Error("Provider returned invalid JSON"); }
+    const parsed = parseProviderResponse(providerRequest.providerKind, responseData);
+    const rawText = parsed.content.trim();
+    if (!rawText) throw new Error("Provider returned an empty message");
+
+    // Atomic completion re-checks active_engine and writes only to AMSG2 outbox.
+    const completed = await supabaseRestFetch<boolean>("rpc/amsg2_complete_task", {
+      method: "POST",
+      body: JSON.stringify({
+        p_task_id: task.id,
+        p_raw_text: rawText.slice(0, 12_000),
+        p_outbox_id: `amsg2_out_${crypto.randomUUID()}`,
+      }),
+    });
+    if (!completed.ok) throw new Error(completed.error);
+    return completed.data ? "done" : "cancelled";
+  } catch (error) {
+    const message = (error instanceof Error ? error.message : String(error)).slice(0, 700);
+    const failed = await supabaseRestFetch<string>("rpc/amsg2_fail_task", {
+      method: "POST",
+      body: JSON.stringify({ p_task_id: task.id, p_error: message, p_max_attempts: 3 }),
+    });
+    if (!failed.ok) throw new Error(`${message}; failure-state update failed: ${failed.error}`);
+    return failed.data === "failed" ? "failed" : failed.data === "cancelled" ? "cancelled" : "retry";
+  }
+}
+
+export async function POST(request: Request) {
+  if (!isAuthorized(request)) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  if (!getSupabaseServerConfig()) return NextResponse.json({ ok: false, error: "Supabase 环境变量未配置。" }, { status: 503 });
+
+  try {
+    const key = await getOrCreatePushPayloadKey();
+    const claimed = await supabaseRestFetch<ClaimedTask[]>("rpc/amsg2_claim_due_tasks", {
+      method: "POST",
+      body: JSON.stringify({ p_limit: 10 }),
+    });
+    if (!claimed.ok) throw new Error(claimed.error);
+
+    const counts = { claimed: claimed.data.length, done: 0, cancelled: 0, retry: 0, failed: 0 };
+    for (const task of claimed.data) {
+      const result = await processTask(task, key);
+      counts[result] += 1;
+    }
+    return NextResponse.json({ ok: true, ...counts }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    return NextResponse.json(
+      { ok: false, error: formatSupabaseRestError(error instanceof Error ? error.message : String(error)) },
+      { status: 500 },
+    );
+  }
+}
