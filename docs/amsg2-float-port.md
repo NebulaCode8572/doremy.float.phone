@@ -190,6 +190,12 @@ is SullyOS AMSG2 source, especially:
 - The runner still requires an external once-per-minute scheduler and AMSG2_RUNNER_SECRET. Until that scheduler is configured and the migration is applied, scheduled tasks will not execute independently of the app.
 
 
+## Database regression test suite
+
+- `docs/amsg2-regression-tests.sql` contains 24 transactional pgTAP assertions covering default legacy mode, encrypted envelope checks, strictly increasing Fire Pack revisions, stale-context rejection, task creation pacing, due-task claiming, final authorization, cancellation after a user reply, idempotent outbox completion, and engine-switch cancellation.
+- Run only against a disposable/local database after applying `docs/amsg2-float-schema.sql` and installing pgTAP in the `extensions` schema. The test opens a transaction and rolls it back; it does not require production fixture data.
+- This is a prepared test suite, not an executed test result. The AMSG2 schema has not been applied to the connected production project, so no database assertions have been run there.
+
 ## Server-owned engine selection
 
 - The AMSG2/legacy switch is read from `amsg2_user_settings.active_engine` by the authenticated `GET /api/amsg2/engine` endpoint before normal chat prompt capabilities are assembled. The browser's local setting is only a synchronous cache; it is not authoritative.
