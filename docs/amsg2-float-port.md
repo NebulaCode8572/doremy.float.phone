@@ -231,23 +231,21 @@ is SullyOS AMSG2 source, especially:
   migration is reviewed and applied to Supabase.
 
 
-## 2026-12-14 durable inbox and multi-device delivery
+## 2026-12-14 durable single-device inbox
 
 - AMSG2 inbox imports use an opt-in `plainTextOnly + awaitPersistence` path. Each
   outbox row becomes one stable-ID assistant bubble, written through Float's
   `pushChatMessageAndPersist` path before the ACK is queued. Replaying after a failed
   ACK or IndexedDB write re-persists the same ID without replaying rich-action side effects.
-- The inbox consumer requests sessions in bounded batches of 50, avoiding the former
-  first-100-session cutoff. ACK requests are also sent in batches of at most 50.
-- Added `amsg2_outbox_device_acks`, plus the service-role-only
-  `amsg2_get_inbox_for_device` and `amsg2_ack_outbox_for_device` RPCs. The account ID
-  is always derived from the authenticated server session; the client-supplied UUID
-  identifies only the installation.
-- The regression suite now plans 42 assertions, including two-device visibility,
-  per-device acknowledgement isolation, idempotent ACK, account isolation, invalid
-  device identifier rejection, and server-timestamped user-reply cancellation.
+- The single installation fetches only its known chat sessions in bounded batches of
+  50. No device UUID or per-device acknowledgement table is needed.
+- The server derives the account from the authenticated session. The client supplies
+  only the chat session IDs and outbox IDs; ACKs update the outbox's `consumed_at`
+  after local persistence succeeds.
+- The regression suite now plans 39 assertions, including durable inbox import,
+  idempotent ACK, account isolation, and server-timestamped user-reply cancellation.
 - This remains feature-branch code. The SQL migration has not been applied to production,
-  and device/offline behavior still requires local Supabase and real-device validation.
+  and offline/reconnect behavior still requires local Supabase and real-device validation.
 
 
 ## 2026-12-14 cross-device user activity cancellation
