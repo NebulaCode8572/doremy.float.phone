@@ -24,7 +24,7 @@ insert into amsg2_test_fixture (user_id, session_id, character_id, task_id, cont
   clock_timestamp()
 );
 
-select extensions.plan(39);
+select extensions.plan(42);
 
 -- 1. All private AMSG2 tables must have RLS enabled.
 select extensions.ok((
@@ -170,7 +170,33 @@ select extensions.is(
   'valid AMSG2 task is created'
 );
 
--- 12. A second task inside the account-wide 60-minute window is rejected.
+-- 12-13. Task creation cannot borrow another session's Fire Pack or change its character.
+select extensions.throws_ok(
+  format(
+    'select public.amsg2_create_task(%L, %L, %L, %L, now() + interval ''2 minutes'')',
+    'wrong-session-' || (select task_id from amsg2_test_fixture),
+    (select user_id from amsg2_test_fixture),
+    'unowned-session-' || gen_random_uuid()::text,
+    (select character_id from amsg2_test_fixture)
+  ),
+  'P0001',
+  'A current AMSG2 fire pack is required before scheduling',
+  'task creation rejects a session without this account Fire Pack'
+);
+select extensions.throws_ok(
+  format(
+    'select public.amsg2_create_task(%L, %L, %L, %L, now() + interval ''2 minutes'')',
+    'wrong-character-' || (select task_id from amsg2_test_fixture),
+    (select user_id from amsg2_test_fixture),
+    (select session_id from amsg2_test_fixture),
+    'another-character-' || gen_random_uuid()::text
+  ),
+  'P0001',
+  'A current AMSG2 fire pack is required before scheduling',
+  'task creation rejects a character that does not own the current Fire Pack'
+);
+
+-- 14. A second task inside the account-wide 60-minute window is rejected.
 select extensions.throws_ok(
   format(
     'select public.amsg2_create_task(%L, %L, %L, %L, now() + interval ''30 minutes'')',
@@ -344,6 +370,12 @@ select extensions.is(
     (select user_id from amsg2_test_fixture),
     array[(select session_id from amsg2_test_fixture)], 50
   )), 1, 'the installation fetches its unconsumed proactive message'
+);
+select extensions.is(
+  (select count(*)::integer from public.amsg2_get_inbox(
+    (select user_id from amsg2_test_fixture),
+    array['unowned-session-' || gen_random_uuid()::text], 50
+  )), 0, 'inbox does not leak messages into an unrelated session'
 );
 select extensions.is(
   public.amsg2_ack_outbox(
