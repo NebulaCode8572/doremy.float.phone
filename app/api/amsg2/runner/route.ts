@@ -161,7 +161,7 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
           title: pack.characterName || "新消息",
           body: "有一条新的主动消息",
           tag: "amsg2-" + task.id,
-          url: "/",
+          url: `/#open-chat=${encodeURIComponent(task.session_id)}`,
           sessionId: task.session_id,
           ttl: 3600,
         }, pushSubject);
