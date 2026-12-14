@@ -214,7 +214,7 @@ create or replace function public.amsg2_record_user_activity(
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
 declare
   v_settings public.amsg2_user_settings;
   v_activity_at timestamptz;
@@ -248,7 +248,7 @@ begin
 
   return true;
 end;
-$;
+$$;
 
 revoke all on function public.amsg2_record_user_activity(text,text) from public, anon, authenticated;
 grant execute on function public.amsg2_record_user_activity(text,text) to service_role;
