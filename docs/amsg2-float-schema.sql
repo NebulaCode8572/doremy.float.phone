@@ -55,11 +55,15 @@ create table if not exists public.amsg2_tasks (
     check (status in ('pending', 'running', 'done', 'cancelled', 'failed')),
   attempts integer not null default 0 check (attempts >= 0),
   lease_until timestamptz,
+  fire_authorized_at timestamptz,
   fire_pack_revision bigint not null check (fire_pack_revision > 0),
   result_note text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.amsg2_tasks
+  add column if not exists fire_authorized_at timestamptz;
 
 create index if not exists amsg2_tasks_due_idx
   on public.amsg2_tasks (status, fire_at);
@@ -122,7 +126,7 @@ create or replace function public.amsg2_create_task(
 ) returns public.amsg2_tasks
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_settings public.amsg2_user_settings;
@@ -216,7 +220,7 @@ create or replace function public.amsg2_claim_due_tasks(p_limit integer default 
 returns setof public.amsg2_tasks
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_settings public.amsg2_user_settings;
@@ -296,46 +300,89 @@ create or replace function public.amsg2_complete_task(
   p_task_id text,
   p_raw_text text,
   p_outbox_id text
-) returns boolean
+) returns text
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_task public.amsg2_tasks;
   v_active text;
+  v_settings public.amsg2_user_settings;
   v_existing public.amsg2_outbox;
   v_inserted_id text;
+  v_last_user_message timestamptz;
+  v_last_sent timestamptz;
 begin
   select * into v_task from public.amsg2_tasks where id = p_task_id;
-  if not found then return false; end if;
+  if not found then return 'not_running'; end if;
 
   -- Lock order is user settings -> task, matching engine switches and avoiding deadlocks.
-  select active_engine into v_active from public.amsg2_user_settings
+  select * into v_settings from public.amsg2_user_settings
     where user_id = v_task.user_id for update;
+  v_active := v_settings.active_engine;
 
   select * into v_task from public.amsg2_tasks where id = p_task_id for update;
-  if not found then return false; end if;
+  if not found then return 'not_running'; end if;
 
   -- Idempotent recovery: if the outbox commit succeeded but the caller lost its
   -- response, a repeated completion confirms the already-persisted task result.
   if v_task.status = 'done' then
     select * into v_existing from public.amsg2_outbox where task_id = p_task_id;
-    return found;
+    if found then return 'done'; end if;
+    return 'not_running';
   end if;
-  if v_task.status <> 'running' then return false; end if;
+  if v_task.status <> 'running' then return 'not_running'; end if;
   if v_active is distinct from 'amsg2' then
     update public.amsg2_tasks
-      set status = 'cancelled', result_note = 'AMSG2 disabled before delivery', updated_at = now()
+      set status = 'cancelled', lease_until = null, fire_authorized_at = null,
+          result_note = 'AMSG2 disabled before delivery', updated_at = now()
       where id = p_task_id;
-    return false;
+    return 'cancelled';
+  end if;
+
+  -- The user may have sent a message while the model was generating. A reply
+  -- newer than the authorization timestamp invalidates this proactive send.
+  select last_user_message_at into v_last_user_message
+  from public.amsg2_fire_packs
+  where user_id = v_task.user_id and session_id = v_task.session_id;
+
+  if v_task.fire_authorized_at is null
+     or (v_last_user_message is not null and v_last_user_message > v_task.fire_authorized_at) then
+    update public.amsg2_tasks
+      set status = 'cancelled', lease_until = null, fire_authorized_at = null,
+          result_note = 'Cancelled because the user replied during generation',
+          updated_at = now()
+      where id = p_task_id;
+    return 'cancelled';
+  end if;
+
+  -- Recheck the account-wide interval in the same transaction that writes the
+  -- outbox. This closes the gap between pre-generation authorization and commit.
+  select max(created_at) into v_last_sent
+  from public.amsg2_outbox
+  where user_id = v_task.user_id;
+
+  if v_last_sent is not null
+     and v_last_sent > now() - make_interval(mins => v_settings.min_interval_minutes) then
+    update public.amsg2_tasks
+      set status = 'pending',
+          fire_at = greatest(v_last_sent + make_interval(mins => v_settings.min_interval_minutes), now() + interval '1 minute'),
+          attempts = greatest(0, attempts - 1),
+          lease_until = null,
+          fire_authorized_at = null,
+          result_note = 'Deferred by transactional minimum-interval check',
+          updated_at = now()
+      where id = p_task_id;
+    return 'deferred';
   end if;
 
   if length(trim(coalesce(p_raw_text, ''))) = 0 then
     update public.amsg2_tasks
-      set status = 'failed', result_note = 'Empty generated message', updated_at = now()
+      set status = 'failed', lease_until = null, fire_authorized_at = null,
+          result_note = 'Empty generated message', updated_at = now()
       where id = p_task_id;
-    return false;
+    return 'failed';
   end if;
 
   insert into public.amsg2_outbox (id, user_id, task_id, session_id, raw_text, meta)
@@ -363,9 +410,10 @@ begin
   end if;
 
   update public.amsg2_tasks
-    set status = 'done', lease_until = null, result_note = 'generated and persisted to AMSG2 outbox', updated_at = now()
+    set status = 'done', lease_until = null, fire_authorized_at = null,
+        result_note = 'generated and persisted to AMSG2 outbox', updated_at = now()
     where id = p_task_id;
-  return true;
+  return 'done';
 end;
 $$;
 
@@ -377,7 +425,7 @@ create or replace function public.amsg2_set_active_engine(
 ) returns text
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_engine text;
@@ -418,7 +466,7 @@ create or replace function public.amsg2_put_fire_pack(
 ) returns bigint
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_revision bigint;
@@ -468,7 +516,7 @@ create or replace function public.amsg2_get_self_log(
 ) returns table(raw_text text, created_at timestamptz)
 language sql
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select o.raw_text, o.created_at
   from public.amsg2_outbox o
@@ -493,7 +541,7 @@ create or replace function public.amsg2_put_provider_profile(
 ) returns boolean
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_settings public.amsg2_user_settings;
@@ -535,7 +583,7 @@ create or replace function public.amsg2_authorize_fire_task(p_task_id text)
 returns text
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_task public.amsg2_tasks;
@@ -568,7 +616,8 @@ begin
     v_next_fire := v_last_sent + make_interval(mins => v_settings.min_interval_minutes);
     update public.amsg2_tasks
       set status = 'pending', fire_at = greatest(v_next_fire, now() + interval '1 minute'),
-          lease_until = null, result_note = 'Deferred by final minimum-interval check',
+          attempts = greatest(0, attempts - 1), lease_until = null, fire_authorized_at = null,
+          result_note = 'Deferred by final minimum-interval check',
           updated_at = now()
       where id = p_task_id;
     return 'deferred';
@@ -595,9 +644,13 @@ begin
     end if;
   end if;
 
+  update public.amsg2_tasks
+    set fire_authorized_at = now(), updated_at = now()
+    where id = p_task_id;
+
   return 'allowed';
 end;
-$$;
+$;
 
 revoke all on function public.amsg2_authorize_fire_task(text) from public, anon, authenticated;
 grant execute on function public.amsg2_authorize_fire_task(text) to service_role;
@@ -612,7 +665,7 @@ create or replace function public.amsg2_fail_task(
 ) returns text
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_task public.amsg2_tasks;
@@ -657,7 +710,7 @@ create or replace function public.amsg2_skip_task(p_task_id text)
 returns boolean
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_task public.amsg2_tasks;
