@@ -186,7 +186,7 @@ is SullyOS AMSG2 source, especially:
 
 ## Database regression test suite
 
-- `docs/amsg2-regression-tests.sql` contains 28 transactional pgTAP assertions covering default legacy mode, encrypted envelope checks, strictly increasing Fire Pack revisions, stale-context rejection, task creation pacing, due-task claiming, final authorization, cancellation after a user reply, idempotent outbox completion, and engine-switch cancellation.
+- `docs/amsg2-regression-tests.sql` contains 30 transactional pgTAP assertions covering default legacy mode, encrypted envelope checks, strictly increasing Fire Pack revisions, stale-context rejection, task creation pacing, due-task claiming, final authorization, cancellation after a user reply, idempotent outbox completion, and engine-switch cancellation.
 
 - Runner leases use a per-claim UUID fencing token. Reclaim rotates the token; authorize, complete, skip, and fail RPCs reject stale tokens and expired leases, so a delayed worker cannot mutate a newer attempt.
 - Run only against a disposable/local database after applying `docs/amsg2-float-schema.sql` and installing pgTAP in the `extensions` schema. The test opens a transaction and rolls it back; it does not require production fixture data.
