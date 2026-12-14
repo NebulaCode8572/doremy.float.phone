@@ -536,7 +536,7 @@ returns text
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_task public.amsg2_tasks;
   v_settings public.amsg2_user_settings;
