@@ -597,7 +597,7 @@ begin
 
   return 'allowed';
 end;
-$;
+$$;
 
 revoke all on function public.amsg2_authorize_fire_task(text) from public, anon, authenticated;
 grant execute on function public.amsg2_authorize_fire_task(text) to service_role;
