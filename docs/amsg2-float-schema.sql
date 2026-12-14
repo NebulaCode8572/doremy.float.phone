@@ -59,6 +59,7 @@ create table if not exists public.amsg2_tasks (
     check (status in ('pending', 'running', 'done', 'cancelled', 'failed')),
   attempts integer not null default 0 check (attempts >= 0),
   lease_until timestamptz,
+  claim_token uuid,
   fire_authorized_at timestamptz,
   fire_pack_revision bigint not null check (fire_pack_revision > 0),
   result_note text,
@@ -68,6 +69,8 @@ create table if not exists public.amsg2_tasks (
 
 alter table public.amsg2_tasks
   add column if not exists fire_authorized_at timestamptz;
+alter table public.amsg2_tasks
+  add column if not exists claim_token uuid;
 
 create index if not exists amsg2_tasks_due_idx
   on public.amsg2_tasks (status, fire_at);
@@ -281,6 +284,7 @@ begin
         set status = 'running',
             attempts = attempts + 1,
             lease_until = now() + interval '5 minutes',
+            claim_token = gen_random_uuid(),
             fire_authorized_at = null,
             updated_at = now()
         where id = v_task.id
@@ -301,8 +305,10 @@ grant execute on function public.amsg2_claim_due_tasks(integer) to service_role;
 
 -- Complete a generated message and persist it to the AMSG2-only outbox in one
 -- transaction. A notification/broadcast is deliberately not part of this function.
+drop function if exists public.amsg2_complete_task(text,text,text);
 create or replace function public.amsg2_complete_task(
   p_task_id text,
+  p_claim_token uuid,
   p_raw_text text,
   p_outbox_id text
 ) returns text
@@ -332,15 +338,20 @@ begin
 
   -- Idempotent recovery: if the outbox commit succeeded but the caller lost its
   -- response, a repeated completion confirms the already-persisted task result.
+  if p_claim_token is null or v_task.claim_token is distinct from p_claim_token then
+    return 'not_running';
+  end if;
   if v_task.status = 'done' then
     select * into v_existing from public.amsg2_outbox where task_id = p_task_id;
     if found then return 'done'; end if;
     return 'not_running';
   end if;
-  if v_task.status <> 'running' then return 'not_running'; end if;
+  if v_task.status <> 'running' or v_task.lease_until is null or v_task.lease_until <= now() then
+    return 'not_running';
+  end if;
   if v_active is distinct from 'amsg2' then
     update public.amsg2_tasks
-      set status = 'cancelled', lease_until = null, fire_authorized_at = null,
+      set status = 'cancelled', lease_until = null, claim_token = null, fire_authorized_at = null,
           result_note = 'AMSG2 disabled before delivery', updated_at = now()
       where id = p_task_id;
     return 'cancelled';
@@ -355,7 +366,7 @@ begin
   if v_task.fire_authorized_at is null
      or (v_last_user_message is not null and v_last_user_message >= v_task.fire_authorized_at) then
     update public.amsg2_tasks
-      set status = 'cancelled', lease_until = null, fire_authorized_at = null,
+      set status = 'cancelled', lease_until = null, claim_token = null, fire_authorized_at = null,
           result_note = 'Cancelled because the user replied during generation',
           updated_at = now()
       where id = p_task_id;
@@ -384,7 +395,7 @@ begin
 
   if length(trim(coalesce(p_raw_text, ''))) = 0 then
     update public.amsg2_tasks
-      set status = 'failed', lease_until = null, fire_authorized_at = null,
+      set status = 'failed', lease_until = null, claim_token = null, fire_authorized_at = null,
           result_note = 'Empty generated message', updated_at = now()
       where id = p_task_id;
     return 'failed';
@@ -455,9 +466,9 @@ begin
 end;
 $$;
 
-revoke all on function public.amsg2_complete_task(text,text,text) from public, anon, authenticated;
+revoke all on function public.amsg2_complete_task(text,uuid,text,text) from public, anon, authenticated;
 revoke all on function public.amsg2_set_active_engine(text,text) from public, anon, authenticated;
-grant execute on function public.amsg2_complete_task(text,text,text) to service_role;
+grant execute on function public.amsg2_complete_task(text,uuid,text,text) to service_role;
 grant execute on function public.amsg2_set_active_engine(text,text) to service_role;
 
 
@@ -603,7 +614,8 @@ grant execute on function public.amsg2_put_provider_profile(text,text,text,jsonb
 -- Final pacing gate immediately before model generation. It rechecks the
 -- latest user reply timestamp and last successful AMSG2 send, and defers safely
 -- if another task/message means this task is not yet eligible.
-create or replace function public.amsg2_authorize_fire_task(p_task_id text)
+drop function if exists public.amsg2_authorize_fire_task(text);
+create or replace function public.amsg2_authorize_fire_task(p_task_id text, p_claim_token uuid)
 returns text
 language plpgsql
 security definer
@@ -624,9 +636,15 @@ begin
     where user_id = v_task.user_id for update;
   select * into v_task from public.amsg2_tasks where id = p_task_id for update;
 
-  if not found or v_task.status <> 'running' then return 'not_running'; end if;
+  if not found or v_task.status <> 'running'
+     or p_claim_token is null
+     or v_task.claim_token is distinct from p_claim_token
+     or v_task.lease_until is null
+     or v_task.lease_until <= now() then
+    return 'not_running';
+  end if;
   if v_settings.active_engine is distinct from 'amsg2' then
-    update public.amsg2_tasks set status = 'cancelled', lease_until = null,
+    update public.amsg2_tasks set status = 'cancelled', lease_until = null, claim_token = null,
       result_note = 'AMSG2 disabled before generation', updated_at = now()
       where id = p_task_id;
     return 'cancelled';
@@ -660,7 +678,7 @@ begin
 
     if v_unanswered >= v_settings.max_consecutive_no_reply then
       update public.amsg2_tasks
-        set status = 'cancelled', lease_until = null,
+        set status = 'cancelled', lease_until = null, claim_token = null,
             result_note = 'Cancelled by final unanswered-message limit',
             updated_at = now()
         where id = p_task_id;
@@ -676,14 +694,16 @@ begin
 end;
 $$;
 
-revoke all on function public.amsg2_authorize_fire_task(text) from public, anon, authenticated;
-grant execute on function public.amsg2_authorize_fire_task(text) to service_role;
+revoke all on function public.amsg2_authorize_fire_task(text,uuid) from public, anon, authenticated;
+grant execute on function public.amsg2_authorize_fire_task(text,uuid) to service_role;
 
 
 -- Failed executions are retried with bounded attempts; an expired running lease is
 -- reclaimed by amsg2_claim_due_tasks. Terminal failures stay isolated to AMSG2.
+drop function if exists public.amsg2_fail_task(text,text,integer);
 create or replace function public.amsg2_fail_task(
   p_task_id text,
+  p_claim_token uuid,
   p_error text,
   p_max_attempts integer default 3
 ) returns text
@@ -702,35 +722,42 @@ begin
     where user_id = v_task.user_id for update;
 
   select * into v_task from public.amsg2_tasks where id = p_task_id for update;
-  if not found or v_task.status <> 'running' then return 'not_running'; end if;
+  if not found or v_task.status <> 'running'
+     or p_claim_token is null
+     or v_task.claim_token is distinct from p_claim_token
+     or v_task.lease_until is null
+     or v_task.lease_until <= now() then
+    return 'not_running';
+  end if;
   if v_active is distinct from 'amsg2' then
-    update public.amsg2_tasks set status = 'cancelled', lease_until = null, fire_authorized_at = null,
+    update public.amsg2_tasks set status = 'cancelled', lease_until = null, claim_token = null, fire_authorized_at = null,
       result_note = 'AMSG2 disabled during execution', updated_at = now()
       where id = p_task_id;
     return 'cancelled';
   end if;
 
   if v_task.attempts < greatest(1, least(coalesce(p_max_attempts, 3), 5)) then
-    update public.amsg2_tasks set status = 'pending', lease_until = null, fire_authorized_at = null,
+    update public.amsg2_tasks set status = 'pending', lease_until = null, claim_token = null, fire_authorized_at = null,
       result_note = left(coalesce(p_error, 'runner failed'), 500), updated_at = now()
       where id = p_task_id;
     return 'retry';
   end if;
 
-  update public.amsg2_tasks set status = 'failed', lease_until = null, fire_authorized_at = null,
+  update public.amsg2_tasks set status = 'failed', lease_until = null, claim_token = null, fire_authorized_at = null,
     result_note = left(coalesce(p_error, 'runner failed'), 500), updated_at = now()
     where id = p_task_id;
   return 'failed';
 end;
 $$;
 
-revoke all on function public.amsg2_fail_task(text,text,integer) from public, anon, authenticated;
-grant execute on function public.amsg2_fail_task(text,text,integer) to service_role;
+revoke all on function public.amsg2_fail_task(text,uuid,text,integer) from public, anon, authenticated;
+grant execute on function public.amsg2_fail_task(text,uuid,text,integer) to service_role;
 
 
 -- AMSG2 auto mode may decide that no message is appropriate. Mark that task as
 -- completed without creating an outbox row or touching the legacy delivery path.
-create or replace function public.amsg2_skip_task(p_task_id text)
+drop function if exists public.amsg2_skip_task(text);
+create or replace function public.amsg2_skip_task(p_task_id text, p_claim_token uuid)
 returns boolean
 language plpgsql
 security definer
@@ -745,9 +772,15 @@ begin
   select active_engine into v_active from public.amsg2_user_settings
     where user_id = v_task.user_id for update;
   select * into v_task from public.amsg2_tasks where id = p_task_id for update;
-  if not found or v_task.status <> 'running' then return false; end if;
+  if not found or v_task.status <> 'running'
+     or p_claim_token is null
+     or v_task.claim_token is distinct from p_claim_token
+     or v_task.lease_until is null
+     or v_task.lease_until <= now() then
+    return false;
+  end if;
   if v_active is distinct from 'amsg2' then
-    update public.amsg2_tasks set status = 'cancelled', lease_until = null, fire_authorized_at = null,
+    update public.amsg2_tasks set status = 'cancelled', lease_until = null, claim_token = null, fire_authorized_at = null,
       result_note = 'AMSG2 disabled before skip completion', updated_at = now()
       where id = p_task_id;
     return false;
@@ -759,5 +792,5 @@ begin
 end;
 $$;
 
-revoke all on function public.amsg2_skip_task(text) from public, anon, authenticated;
-grant execute on function public.amsg2_skip_task(text) to service_role;
+revoke all on function public.amsg2_skip_task(text,uuid) from public, anon, authenticated;
+grant execute on function public.amsg2_skip_task(text,uuid) to service_role;
