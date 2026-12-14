@@ -181,7 +181,7 @@ begin
         and fp.last_user_message_at is not null
         and t.created_at > fp.last_user_message_at
     )
-  ) >= coalesce(v_settings.max_consecutive_no_reply, 2)
+  ) >= coalesce(v_settings.max_consecutive_no_reply, 2) then
     raise exception 'AMSG2 consecutive unanswered message limit reached';
   end if;
 
