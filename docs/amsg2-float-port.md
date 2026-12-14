@@ -63,7 +63,7 @@ is SullyOS AMSG2 source, especially:
 - AMSG2 has a distinct tool name and task records.
 - AMSG2 defaults to `silent`; the character may choose `chat_bubble` to say naturally
   how long it expects before contacting the user. It must never emit the legacy banner.
-- The mode selector is a single-choice switch, not two independent enable toggles.
+- There is no new old/new engine selector in the UI. Supabase `active_engine` is the single authoritative switch, so the legacy and AMSG2 pathways cannot both be active.
 
 ## Current implementation status
 
