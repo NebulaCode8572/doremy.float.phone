@@ -233,9 +233,10 @@ is SullyOS AMSG2 source, especially:
 
 ## 2026-12-14 durable inbox and multi-device delivery
 
-- AMSG2 parsing now has an opt-in `awaitPersistence` mode. The inbox consumer uses
-  Float's `pushChatMessageAndPersist` path for every parsed message, including hidden
-  metadata and shortcut marker pairs, and only queues the ACK after those writes finish.
+- AMSG2 inbox imports use an opt-in `plainTextOnly + awaitPersistence` path. Each
+  outbox row becomes one stable-ID assistant bubble, written through Float's
+  `pushChatMessageAndPersist` path before the ACK is queued. Replaying after a failed
+  ACK or IndexedDB write re-persists the same ID without replaying rich-action side effects.
 - The inbox consumer requests sessions in bounded batches of 50, avoiding the former
   first-100-session cutoff. ACK requests are also sent in batches of at most 50.
 - Added `amsg2_outbox_device_acks`, plus the service-role-only
