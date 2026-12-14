@@ -225,6 +225,14 @@ begin
   for v_settings in
     select * from public.amsg2_user_settings
     where active_engine = 'amsg2'
+      and exists (
+        select 1 from public.amsg2_tasks t
+        where t.user_id = amsg2_user_settings.user_id
+          and (
+            (t.status = 'pending' and t.fire_at <= now())
+            or (t.status = 'running' and t.lease_until < now())
+          )
+      )
     order by user_id
     for update skip locked
   loop
