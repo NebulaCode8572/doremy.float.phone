@@ -162,6 +162,8 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
           body: "有一条新的主动消息",
           tag: "amsg2-" + task.id,
           url: "/",
+          sessionId: task.session_id,
+          ttl: 3600,
         }, pushSubject);
       } catch {
         // A missed notification must not undo a message already committed to outbox.
