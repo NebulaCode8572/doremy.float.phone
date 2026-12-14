@@ -587,12 +587,11 @@ begin
 
     if v_unanswered >= v_settings.max_consecutive_no_reply then
       update public.amsg2_tasks
-        set status = 'pending', fire_at = now() + interval '15 minutes',
-            lease_until = null,
-            result_note = 'Deferred until a newer user reply refreshes the Fire Pack',
+        set status = 'cancelled', lease_until = null,
+            result_note = 'Cancelled by final unanswered-message limit',
             updated_at = now()
         where id = p_task_id;
-      return 'deferred';
+      return 'cancelled';
     end if;
   end if;
 
