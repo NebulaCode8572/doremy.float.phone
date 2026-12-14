@@ -9,7 +9,7 @@ import {
   decryptAmsg2ProviderProfile,
   type Amsg2EncryptedPack,
 } from "@/lib/server/amsg2-fire-pack-crypto";
-import { getOrCreatePushPayloadKey } from "@/lib/server/push-service";
+import { getOrCreatePushPayloadKey, resolvePushSubject, sendPushToUser } from "@/lib/server/push-service";
 import { encodeSupabaseFilter, formatSupabaseRestError, getSupabaseServerConfig, supabaseRestFetch } from "@/lib/server/supabase-rest";
 
 export const runtime = "nodejs";
@@ -57,7 +57,7 @@ async function readEngine(userId: string): Promise<string> {
   return result.data[0]?.active_engine || "legacy";
 }
 
-async function processTask(task: ClaimedTask, key: string): Promise<"done" | "cancelled" | "retry" | "failed"> {
+async function processTask(task: ClaimedTask, key: string, pushSubject: string): Promise<"done" | "cancelled" | "retry" | "failed"> {
   try {
     if (await readEngine(task.user_id) !== "amsg2") {
       await supabaseRestFetch("rpc/amsg2_fail_task", {
@@ -154,7 +154,21 @@ async function processTask(task: ClaimedTask, key: string): Promise<"done" | "ca
       }),
     });
     if (!completed.ok) throw new Error(completed.error);
-    return completed.data ? "done" : "cancelled";
+    if (completed.data) {
+      // Push is only a wake-up hint. The durable source remains the AMSG2-only outbox.
+      try {
+        await sendPushToUser(task.user_id, {
+          title: pack.characterName || "新消息",
+          body: "有一条新的主动消息",
+          tag: "amsg2-" + task.id,
+          url: "/",
+        }, pushSubject);
+      } catch {
+        // A missed notification must not undo a message already committed to outbox.
+      }
+      return "done";
+    }
+    return "cancelled";
   } catch (error) {
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 700);
     const failed = await supabaseRestFetch<string>("rpc/amsg2_fail_task", {
@@ -180,7 +194,7 @@ export async function POST(request: Request) {
 
     const counts = { claimed: claimed.data.length, done: 0, cancelled: 0, retry: 0, failed: 0 };
     for (const task of claimed.data) {
-      const result = await processTask(task, key);
+      const result = await processTask(task, key, resolvePushSubject(request.url));
       counts[result] += 1;
     }
     return NextResponse.json({ ok: true, ...counts }, { headers: { "Cache-Control": "no-store" } });
