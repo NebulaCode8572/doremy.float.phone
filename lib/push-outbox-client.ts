@@ -14,6 +14,7 @@ import { removeTimedWakeSchedule } from "./timed-wake-storage";
 import { removeProactiveCallSchedule } from "./proactive-call-storage";
 import { appendBridgeFeed } from "./reality-bridge/storage";
 import { loadScreenChatSettings, saveScreenChatAck } from "./reality-bridge/storage";
+import { consumeAmsg2Inbox } from "./amsg2-inbox-client";
 
 type OutboxEntry = {
     id: string;
@@ -314,6 +315,7 @@ export function installServerOutboxConsumer(): void {
         consumeRequestTimer = window.setTimeout(() => {
             consumeRequestTimer = null;
             void consumeServerOutbox({ force });
+            void consumeAmsg2Inbox({ force });
         }, 150);
     };
 
