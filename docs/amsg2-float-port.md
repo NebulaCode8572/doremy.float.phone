@@ -190,6 +190,12 @@ is SullyOS AMSG2 source, especially:
 - The runner still requires an external once-per-minute scheduler and AMSG2_RUNNER_SECRET. Until that scheduler is configured and the migration is applied, scheduled tasks will not execute independently of the app.
 
 
+## Server-owned engine selection
+
+- The AMSG2/legacy switch is read from `amsg2_user_settings.active_engine` by the authenticated `GET /api/amsg2/engine` endpoint before normal chat prompt capabilities are assembled. The browser's local setting is only a synchronous cache; it is not authoritative.
+- The existing legacy mode controls remain as they were. There is no new AMSG2 engine selector in the settings UI; switching the engine is a backend/Supabase operation.
+- If the AMSG2 settings table has not been migrated yet, the engine lookup safely defaults to `legacy`. Other lookup failures do not silently change the database state.
+
 ## 2026-12-14 final fire-time pacing and per-user serialization
 
 - The claim RPC now refuses to claim another task for a user while that user
