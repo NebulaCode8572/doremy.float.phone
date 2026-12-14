@@ -51,6 +51,8 @@ create table if not exists public.amsg2_tasks (
     check (announce_mode in ('silent', 'chat_bubble')),
   status text not null default 'pending'
     check (status in ('pending', 'running', 'done', 'cancelled', 'failed')),
+  attempts integer not null default 0 check (attempts >= 0),
+  lease_until timestamptz,
   fire_pack_revision bigint not null check (fire_pack_revision > 0),
   result_note text,
   created_at timestamptz not null default now(),
@@ -81,18 +83,21 @@ create index if not exists amsg2_outbox_user_idx
 
 alter table public.amsg2_user_settings enable row level security;
 alter table public.amsg2_fire_packs enable row level security;
-alter table public.amsg2_provider_profiles enable row level security;\nalter table public.amsg2_tasks enable row level security;
+alter table public.amsg2_provider_profiles enable row level security;
+alter table public.amsg2_tasks enable row level security;
 alter table public.amsg2_outbox enable row level security;
 
 -- The app accesses these records only through the authenticated Edge Function
 -- gateway using the server-side service role. No direct Data API access.
 revoke all on public.amsg2_user_settings from anon, authenticated;
 revoke all on public.amsg2_fire_packs from anon, authenticated;
-revoke all on public.amsg2_provider_profiles from anon, authenticated;\nrevoke all on public.amsg2_tasks from anon, authenticated;
+revoke all on public.amsg2_provider_profiles from anon, authenticated;
+revoke all on public.amsg2_tasks from anon, authenticated;
 revoke all on public.amsg2_outbox from anon, authenticated;
 grant all on public.amsg2_user_settings to service_role;
 grant all on public.amsg2_fire_packs to service_role;
-grant all on public.amsg2_provider_profiles to service_role;\ngrant all on public.amsg2_tasks to service_role;
+grant all on public.amsg2_provider_profiles to service_role;
+grant all on public.amsg2_tasks to service_role;
 grant all on public.amsg2_outbox to service_role;
 
 
@@ -165,15 +170,20 @@ begin
     select t.id
     from public.amsg2_tasks t
     join public.amsg2_user_settings s on s.user_id = t.user_id
-    where t.status = 'pending'
-      and t.fire_at <= now()
-      and s.active_engine = 'amsg2'
+    where s.active_engine = 'amsg2'
+      and (
+        (t.status = 'pending' and t.fire_at <= now())
+        or (t.status = 'running' and t.lease_until < now())
+      )
     order by t.fire_at
     for update of t skip locked
     limit greatest(1, least(coalesce(p_limit, 10), 50))
   )
   update public.amsg2_tasks t
-    set status = 'running', updated_at = now()
+    set status = 'running',
+        attempts = t.attempts + 1,
+        lease_until = now() + interval '5 minutes',
+        updated_at = now()
   from due
   where t.id = due.id
   returning t.*;
@@ -397,3 +407,48 @@ $$;
 
 revoke all on function public.amsg2_put_provider_profile(text,text,text,jsonb) from public, anon, authenticated;
 grant execute on function public.amsg2_put_provider_profile(text,text,text,jsonb) to service_role;
+
+
+-- Failed executions are retried with bounded attempts; an expired running lease is
+-- reclaimed by amsg2_claim_due_tasks. Terminal failures stay isolated to AMSG2.
+create or replace function public.amsg2_fail_task(
+  p_task_id text,
+  p_error text,
+  p_max_attempts integer default 3
+) returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_task public.amsg2_tasks;
+  v_active text;
+begin
+  select * into v_task from public.amsg2_tasks where id = p_task_id for update;
+  if not found or v_task.status <> 'running' then return 'not_running'; end if;
+
+  select active_engine into v_active from public.amsg2_user_settings
+    where user_id = v_task.user_id for update;
+  if v_active is distinct from 'amsg2' then
+    update public.amsg2_tasks set status = 'cancelled', lease_until = null,
+      result_note = 'AMSG2 disabled during execution', updated_at = now()
+      where id = p_task_id;
+    return 'cancelled';
+  end if;
+
+  if v_task.attempts < greatest(1, least(coalesce(p_max_attempts, 3), 5)) then
+    update public.amsg2_tasks set status = 'pending', lease_until = null,
+      result_note = left(coalesce(p_error, 'runner failed'), 500), updated_at = now()
+      where id = p_task_id;
+    return 'retry';
+  end if;
+
+  update public.amsg2_tasks set status = 'failed', lease_until = null,
+    result_note = left(coalesce(p_error, 'runner failed'), 500), updated_at = now()
+    where id = p_task_id;
+  return 'failed';
+end;
+$$;
+
+revoke all on function public.amsg2_fail_task(text,text,integer) from public, anon, authenticated;
+grant execute on function public.amsg2_fail_task(text,text,integer) to service_role;
