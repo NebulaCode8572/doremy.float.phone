@@ -2785,6 +2785,8 @@ async function generateChatCompletionCore(
             sessionId: session.id,
             characterId: character.id,
         };
+        const { setAmsg2ContextSyncReady } = await import("./amsg2-sync-state");
+        setAmsg2ContextSyncReady(session.id, false);
         const syncResults = await Promise.allSettled([
             syncAmsg2ProviderProfile({
                 ...sharedSync,
@@ -2800,9 +2802,13 @@ async function generateChatCompletionCore(
                 lastUserMessageAt: Number.isFinite(lastUserMessageAt) ? lastUserMessageAt : null,
             }),
         ]);
-        for (const result of syncResults) {
-            if (result.status === "rejected") {
-                console.warn("[AMSG2] Cloud context sync failed; scheduling must remain unavailable.", result.reason);
+        const syncReady = syncResults.every(result => result.status === "fulfilled");
+        setAmsg2ContextSyncReady(session.id, syncReady);
+        if (!syncReady) {
+            for (const result of syncResults) {
+                if (result.status === "rejected") {
+                    console.warn("[AMSG2] Cloud context sync failed; AMSG2 scheduling is blocked for this turn.", result.reason);
+                }
             }
         }
     }
