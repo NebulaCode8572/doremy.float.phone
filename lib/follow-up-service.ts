@@ -1024,6 +1024,8 @@ export async function parseAndSaveResponse(
         shortcutMarker?: { text: string; insertAt: number; name: string };
         /** Wait for IndexedDB durability before acknowledging a server outbox item. */
         awaitPersistence?: boolean;
+        /** Import AMSG2 text as one idempotent bubble; never replay rich-action side effects. */
+        plainTextOnly?: boolean;
     },
 ): Promise<{ hasVisible: boolean; newCount: number; stateValues: StateValue[] }> {
     const responseBatchId = options?.responseBatchId || createResponseBatchId();
@@ -1050,6 +1052,25 @@ export async function parseAndSaveResponse(
         options?.awaitPersistence === true
             ? pushChatMessageAndPersist(message)
             : pushChatMessage(message);
+
+    // AMSG2 outbox entries are final proactive text. Import them as one stable-ID
+    // bubble so an ACK retry can safely re-persist the same row without replaying
+    // rich-action side effects or duplicating a partially saved batch.
+    if (options?.plainTextOnly === true) {
+        const content = rawText.trim();
+        if (!content) return { hasVisible: false, newCount: currentCount, stateValues: [] };
+        const saved = await saveMessage({
+            id: `${responseBatchId}_message`,
+            sessionId,
+            role: "assistant",
+            content,
+            createdAt: options?.createdAt,
+            responseBatchId,
+            rawResponseText,
+        });
+        await dispatchBackgroundMessagesOneByOne(sessionId, [saved], true);
+        return { hasVisible: true, newCount: currentCount + 1, stateValues: [] };
+    }
 
     // 快捷动作配对消息：tool_call 存标记原文（组装器不跳过，历史上下文与模型当初
     // 的输出一致），tool_notice 是用户可见的灰条。按 insertAt 用游标扫描把配对
