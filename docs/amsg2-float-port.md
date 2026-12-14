@@ -203,5 +203,14 @@ is SullyOS AMSG2 source, especially:
 - The same final gate rechecks the latest Fire Pack user-reply timestamp and
   unanswered AMSG2 outbox count. A task that would exceed the configured
   consecutive-unanswered limit is cancelled rather than repeatedly deferred.
+- Each successful fire authorization stamps `fire_authorized_at`. The completion
+  transaction checks that no newer user message arrived during model generation and
+  rechecks the account-wide one-hour interval before inserting the outbox row. A
+  newly received user message cancels that generated proactive send; an interval
+  conflict returns the task to pending without counting as a failed attempt.
+- The completion RPC now returns explicit `done`, `deferred`, or `cancelled`
+  states so the runner only sends a wake-up notification after a durable outbox
+  commit. All AMSG2 SECURITY DEFINER functions use an empty search path and
+  schema-qualified application tables.
 - These are SQL migration draft changes; they are not active until the schema
   migration is reviewed and applied to Supabase.
