@@ -181,3 +181,10 @@ is SullyOS AMSG2 source, especially:
 - The completion RPC now treats a repeated call for an already-completed task as success only when its AMSG2 outbox row exists.
 - A primary-key collision involving a different task is no longer silently treated as successful delivery; task identity is checked before a pre-existing task row can be accepted.
 - This is part of the SQL migration draft and must be applied together with the rest of the schema before production use.
+
+## 2026-12-14 AMSG2 wake notification routing
+
+- AMSG2 wake notifications now carry the originating chat session ID through the shared push service. Android shell notifications can therefore open the exact conversation instead of landing on the home screen.
+- Web Push payloads also include the session ID, and the AMSG2 runner uses the app's chat deep link as the notification destination.
+- This improves notification routing, but does not turn Supabase Realtime broadcasts into an offline message queue. The durable AMSG2 outbox remains the source of truth; the client imports it on app startup, foreground return, or a push wake event.
+- The runner still requires an external once-per-minute scheduler and AMSG2_RUNNER_SECRET. Until that scheduler is configured and the migration is applied, scheduled tasks will not execute independently of the app.
