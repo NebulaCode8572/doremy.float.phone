@@ -61,7 +61,7 @@ import {
 import { setDebugPromptSnapshot, type DebugPromptSnapshot } from "./debug-store";
 import { extractFinishReason } from "./api-helpers";
 import { fetchLlmPayload } from "./llm-http";
-import { loadProactiveMessageSettings } from "./proactive-message-settings";
+import { loadProactiveMessageSettings, syncProactiveMessageEngineFromServer } from "./proactive-message-settings";
 import { syncAmsg2ProviderProfile } from "./amsg2-provider-profile-client";
 import { syncAmsg2FirePack } from "./amsg2-fire-pack-client";
 import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
@@ -2767,6 +2767,10 @@ async function generateChatCompletionCore(
     callbacks: ChatCompletionCallbacks | undefined,
     bailoutRef: ReplyBailoutRef,
 ): Promise<ChatCompletionResult> {
+    // Refresh the server-owned AMSG2/legacy switch before assembling capabilities.
+    if (typeof window !== "undefined" && !session.isGroup && (options?.appId ?? "chat") === "chat") {
+        await syncProactiveMessageEngineFromServer();
+    }
     const { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled } = await buildChatPromptMessages(session, history, options);
     // Keep the cloud runner's provider profile aligned with the exact API/preset
     // already resolved for this character's normal chat. Never place credentials
