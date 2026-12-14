@@ -3499,6 +3499,14 @@ async function executeAmsg2ScheduleTool(call: ToolCall, context?: ToolExecutionC
     if (!context?.sessionId || !context.characterId || context.appId !== "chat" || context.sourceEngine !== "chat") {
         return { name: "安排主动联系2.0", success: false, error: "当前场景暂不支持新版主动联系" };
     }
+    const { isAmsg2ContextSyncReady } = await import("./amsg2-sync-state");
+    if (!isAmsg2ContextSyncReady(context.sessionId)) {
+        return {
+            name: "安排主动联系2.0",
+            success: false,
+            error: "本轮最新聊天上下文或 API 配置尚未成功同步到云端，暂时不能排期。请稍后在正常聊天中重试。",
+        };
+    }
     const mode = call.args.mode === "prompted" ? "prompted" : "auto";
     const intent = cleanToolString(call.args.prompt_hint ?? call.args.promptHint ?? "", 300);
     if (mode === "prompted" && !intent) {
