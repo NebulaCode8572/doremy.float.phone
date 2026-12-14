@@ -63,6 +63,7 @@ import { extractFinishReason } from "./api-helpers";
 import { fetchLlmPayload } from "./llm-http";
 import { loadProactiveMessageSettings } from "./proactive-message-settings";
 import { syncAmsg2ProviderProfile } from "./amsg2-provider-profile-client";
+import { syncAmsg2FirePack } from "./amsg2-fire-pack-client";
 import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
@@ -2770,16 +2771,39 @@ async function generateChatCompletionCore(
     // Keep the cloud runner's provider profile aligned with the exact API/preset
     // already resolved for this character's normal chat. Never place credentials
     // inside the Fire Pack or prompt messages.
-    if ( typeof window !== "undefined" && loadProactiveMessageSettings().engine === "amsg2" ) {
-        try {
-            await syncAmsg2ProviderProfile({
-                sessionId: session.id,
-                characterId: character.id,
+    if (
+        typeof window !== "undefined"
+        && !session.isGroup
+        && (options?.appId ?? "chat") === "chat"
+        && loadProactiveMessageSettings().engine === "amsg2"
+    ) {
+        const lastUserMessage = [...history].reverse().find(message =>
+            message.sessionId === session.id && message.role === "user" && !message.isRetracted,
+        );
+        const lastUserMessageAt = lastUserMessage ? Date.parse(lastUserMessage.createdAt) : Number.NaN;
+        const sharedSync = {
+            sessionId: session.id,
+            characterId: character.id,
+        };
+        const syncResults = await Promise.allSettled([
+            syncAmsg2ProviderProfile({
+                ...sharedSync,
                 apiConfig: config,
                 preset,
-            });
-        } catch (error) {
-            console.warn("[AMSG2] Provider profile sync failed; cloud scheduling must remain unavailable.", error);
+            }),
+            syncAmsg2FirePack({
+                ...sharedSync,
+                characterName: character.name,
+                userName: userIdentity?.name || "用户",
+                timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+                messages: llmMessages,
+                lastUserMessageAt: Number.isFinite(lastUserMessageAt) ? lastUserMessageAt : null,
+            }),
+        ]);
+        for (const result of syncResults) {
+            if (result.status === "rejected") {
+                console.warn("[AMSG2] Cloud context sync failed; scheduling must remain unavailable.", result.reason);
+            }
         }
     }
     await routeChatImagesThroughGlobalVision(llmMessages, options?.signal);
