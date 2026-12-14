@@ -31,7 +31,8 @@ export async function PUT(request: Request) {
     }
     const record = pack as Record<string, unknown>;
     if (record.version !== 1 || record.sessionId !== sessionId || record.characterId !== characterId
-      || !Array.isArray(record.messages) || typeof record.timeZone !== "string") {
+      || !Array.isArray(record.messages) || typeof record.timeZone !== "string"
+      || !Number.isFinite(Number(record.builtAt))) {
       return NextResponse.json({ ok: false, error: "Fire Pack 结构或会话身份不匹配。" }, { status: 400 });
     }
 
@@ -59,6 +60,7 @@ export async function PUT(request: Request) {
         p_last_user_message_at: Number.isFinite(Number(record.lastUserMessageAt)) && record.lastUserMessageAt !== null
           ? new Date(Number(record.lastUserMessageAt)).toISOString()
           : null,
+        p_context_built_at: new Date(Number(record.builtAt)).toISOString(),
       }),
     });
     if (!stored.ok) {
