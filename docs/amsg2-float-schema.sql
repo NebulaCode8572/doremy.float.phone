@@ -205,6 +205,53 @@ grant execute on function public.amsg2_get_inbox_for_device(text,text,text[],int
 grant execute on function public.amsg2_ack_outbox_for_device(text,text,text[]) to service_role;
 
 
+-- Record user activity with server time and cancel scheduled/in-flight proactive
+-- work for this session. The settings lock serializes this with worker authorize/complete.
+create or replace function public.amsg2_record_user_activity(
+  p_user_id text,
+  p_session_id text
+) returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  v_settings public.amsg2_user_settings;
+  v_activity_at timestamptz := clock_timestamp();
+begin
+  select * into v_settings
+  from public.amsg2_user_settings
+  where user_id = p_user_id
+  for update;
+
+  if not found or v_settings.active_engine is distinct from 'amsg2' then
+    return false;
+  end if;
+
+  update public.amsg2_fire_packs
+    set last_user_message_at = greatest(coalesce(last_user_message_at, v_activity_at), v_activity_at),
+        updated_at = now()
+    where user_id = p_user_id and session_id = p_session_id;
+
+  update public.amsg2_tasks
+    set status = 'cancelled',
+        lease_until = null,
+        claim_token = null,
+        fire_authorized_at = null,
+        result_note = 'Cancelled because the user sent a new message',
+        updated_at = now()
+    where user_id = p_user_id
+      and session_id = p_session_id
+      and status in ('pending', 'running');
+
+  return true;
+end;
+$;
+
+revoke all on function public.amsg2_record_user_activity(text,text) from public, anon, authenticated;
+grant execute on function public.amsg2_record_user_activity(text,text) to service_role;
+
+
 -- Atomic AMSG2 task creation. The engine lock is checked server-side so a stale
 -- client cannot enqueue into a disabled line.
 create or replace function public.amsg2_create_task(
@@ -604,10 +651,16 @@ begin
     set character_id = excluded.character_id,
         revision = public.amsg2_fire_packs.revision + 1,
         fire_pack = excluded.fire_pack,
-        last_user_message_at = coalesce(
-          excluded.last_user_message_at,
-          public.amsg2_fire_packs.last_user_message_at
-        ),
+        last_user_message_at = case
+          when excluded.last_user_message_at is null
+            then public.amsg2_fire_packs.last_user_message_at
+          when public.amsg2_fire_packs.last_user_message_at is null
+            then excluded.last_user_message_at
+          else greatest(
+            excluded.last_user_message_at,
+            public.amsg2_fire_packs.last_user_message_at
+          )
+        end,
         context_built_at = excluded.context_built_at,
         updated_at = now()
     where public.amsg2_fire_packs.context_built_at < excluded.context_built_at
