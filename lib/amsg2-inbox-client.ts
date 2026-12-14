@@ -1,5 +1,5 @@
 import { parseAndSaveResponse } from "@/lib/follow-up-service";
-import { loadChatMessagesAsync, loadChatSessions } from "@/lib/chat-storage";
+import { loadChatSessions } from "@/lib/chat-storage";
 
 type Amsg2InboxEntry = {
   id: string;
@@ -73,30 +73,30 @@ export async function consumeAmsg2Inbox(options?: { force?: boolean }): Promise<
       try {
         const sessionId = typeof entry.session_id === "string" ? entry.session_id : "";
         if (!sessionId || !loadChatSessions().some(session => session.id === sessionId)) continue;
-        const existing = await loadChatMessagesAsync(sessionId);
         const responseBatchId = `amsg2_${entry.id}`;
-        if (!existing.some(message => message.responseBatchId === responseBatchId)) {
-          const rawText = typeof entry.raw_text === "string" ? entry.raw_text.trim() : "";
-          if (!rawText) {
-            acknowledged.push(entry.id);
-            continue;
-          }
-          const result = await parseAndSaveResponse(
-            rawText,
-            sessionId,
-            0,
-            undefined,
-            existing,
-            {
-              silent: true,
-              responseBatchId,
-              createdAt: entry.created_at,
-              awaitPersistence: true,
-            },
-          );
-          if (result.hasVisible) {
-            window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId } }));
-          }
+        const rawText = typeof entry.raw_text === "string" ? entry.raw_text.trim() : "";
+        if (!rawText) {
+          acknowledged.push(entry.id);
+          continue;
+        }
+        // Always replay the idempotent stable-ID write, even after a prior ACK
+        // failure. This also repairs a cache-only message left by a failed IDB put.
+        const result = await parseAndSaveResponse(
+          rawText,
+          sessionId,
+          0,
+          undefined,
+          [],
+          {
+            silent: true,
+            responseBatchId,
+            createdAt: entry.created_at,
+            awaitPersistence: true,
+            plainTextOnly: true,
+          },
+        );
+        if (result.hasVisible) {
+          window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId } }));
         }
         acknowledged.push(entry.id);
       } catch (error) {
