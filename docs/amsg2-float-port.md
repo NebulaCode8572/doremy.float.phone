@@ -127,3 +127,14 @@ is SullyOS AMSG2 source, especially:
   profile, invoke the adapter, apply provider-specific response handling, and re-check
   the engine lock. No production schema has been applied and no runner, cron, or inbox
   acknowledgement has been deployed. AMSG2 remains disabled.
+
+
+## 2026-12-14 AMSG2 execution and delivery path
+
+- Added an independent `安排主动联系2.0` internal tool. The legacy `稍后主动联系` capability is hidden while the AMSG2 engine is selected; the new capability is hidden while legacy is selected. The new tool writes only to the AMSG2 task RPC and does not create the legacy in-chat reservation banner.
+- Task modes now follow SullyOS's `auto` / `prompted` distinction. Auto mode may return the private `[[AMSG2_SKIP]]` sentinel when no suitable contact exists; the runner marks the task complete without creating a message or outbox row.
+- The Fire Pack and provider profile now sync together from the exact normal chat prompt/API binding on 1:1 chat turns. The Fire Pack carries the latest user-message timestamp so server-side pacing can count sent and pending self-scheduled tasks.
+- Added a separate Next.js runner endpoint at `POST /api/amsg2/runner`. It requires `AMSG2_RUNNER_SECRET`, claims one due task per tick with a five-minute lease, reads/decrypts the latest Fire Pack and provider profile, calls Float's shared `buildProviderRequest` / `parseProviderResponse` adapter, then atomically writes to `amsg2_outbox`. Failed tasks retry up to three claims; expired leases can be reclaimed. It re-checks the engine before generation and again in the completion RPC.
+- Added a separate authenticated `GET/POST /api/amsg2/inbox` pull/ack route and idempotent client consumer. The consumer runs on app startup, foreground return, and push wake-up; messages are parsed into the normal chat store using an AMSG2-specific response batch ID. A wake-up notification is sent only after the outbox commit.
+- Server-side scheduling enforces a one-hour minimum gap, unlimited daily count, and the two-unanswered-message limit. Multiple future tasks are allowed; there is no single-pending-task-per-session constraint.
+- Operational setup still remains: apply the SQL as a reviewed migration, set `AMSG2_RUNNER_SECRET`, schedule the runner endpoint (for example once per minute), and perform end-to-end device tests. No production database or cron has been changed; the AMSG2 engine switch remains unavailable until deployment and verification.
