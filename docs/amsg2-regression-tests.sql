@@ -28,7 +28,7 @@ select extensions.plan(38);
 
 -- 1. All private AMSG2 tables must have RLS enabled.
 select extensions.ok((
-  select count(*) = 5
+  select count(*) = 6
   from pg_class c
   join pg_namespace n on n.oid = c.relnamespace
   where n.nspname = 'public'
