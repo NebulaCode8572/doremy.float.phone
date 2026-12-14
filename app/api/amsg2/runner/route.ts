@@ -67,6 +67,15 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
       return "cancelled";
     }
 
+    const authorization = await supabaseRestFetch<string>("rpc/amsg2_authorize_fire_task", {
+      method: "POST",
+      body: JSON.stringify({ p_task_id: task.id }),
+    });
+    if (!authorization.ok) throw new Error(authorization.error);
+    if (authorization.data === "deferred") return "retry";
+    if (authorization.data === "cancelled" || authorization.data === "not_running") return "cancelled";
+    if (authorization.data !== "allowed") throw new Error("Unexpected AMSG2 fire authorization result");
+
     const [packResult, profileResult, logResult] = await Promise.all([
       supabaseRestFetch<EncryptedRow[]>(
         `amsg2_fire_packs?user_id=eq.${encodeSupabaseFilter(task.user_id)}&session_id=eq.${encodeSupabaseFilter(task.session_id)}&select=character_id,fire_pack&limit=1`,
