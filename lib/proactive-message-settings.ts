@@ -68,10 +68,11 @@ export function saveProactiveMessageSettings(settings: ProactiveMessageSettings)
         minIntervalHours: 1,
         maxConsecutiveNoReply: Math.max(1, Math.min(5, Math.round(settings.maxConsecutiveNoReply))),
     };
+    const previousEngine = loadProactiveMessageSettings().engine;
     kvSet(PROACTIVE_MESSAGE_SETTINGS_KEY, JSON.stringify(normalized));
     // Keep the server-side engine lock in step with the local mutually-exclusive
     // selector. Switching to legacy cancels only AMSG2 tasks through its RPC.
-    void fetch("/api/amsg2/engine", {
+    if (previousEngine !== normalized.engine) void fetch("/api/amsg2/engine", {
         method: "PUT",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
