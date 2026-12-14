@@ -1021,6 +1021,8 @@ export async function parseAndSaveResponse(
          *  tool_call（标记原文，组装器原样进上下文、气泡隐藏）+ tool_notice
          *  （可见灰条），与小手机内直接调用快捷动作的显示一致 */
         shortcutMarker?: { text: string; insertAt: number; name: string };
+        /** Wait for IndexedDB durability before acknowledging a server outbox item. */
+        awaitPersistence?: boolean;
     },
 ): Promise<{ hasVisible: boolean; newCount: number; stateValues: StateValue[] }> {
     const responseBatchId = options?.responseBatchId || createResponseBatchId();
@@ -1043,6 +1045,10 @@ export async function parseAndSaveResponse(
     // Detect call triggers and AI media actions, filter them out (not stored as messages)
     let triggerCall: "voice" | "video" | undefined;
     const charName = resolveFollowUpSenderName(sessionId);
+    const saveMessage = async (message: Parameters<typeof pushChatMessage>[0]) =>
+        options?.awaitPersistence === true
+            ? pushChatMessageAndPersist(message)
+            : pushChatMessage(message);
 
     // 快捷动作配对消息：tool_call 存标记原文（组装器不跳过，历史上下文与模型当初
     // 的输出一致），tool_notice 是用户可见的灰条。按 insertAt 用游标扫描把配对
@@ -1093,7 +1099,7 @@ export async function parseAndSaveResponse(
     // Save call trigger as system message (persists even when user is not in chat room)
     if (triggerCall) {
         const callLabel = triggerCall === "voice" ? "语音通话" : "视频通话";
-        pushChatMessage({
+        await saveMessage({
             sessionId,
             role: "system",
             content: `[我发起了${callLabel}]`,
@@ -1105,7 +1111,7 @@ export async function parseAndSaveResponse(
 
     if (filteredParts.length === 0) {
         if (statusPanel || innerMonologue || reasoningText) {
-            pushChatMessage({
+            await saveMessage({
                 sessionId,
                 role: "assistant",
                 content: "",
@@ -1123,7 +1129,7 @@ export async function parseAndSaveResponse(
         }
         if (shortcutMarker) {
             const baseMs = options?.createdAt ? Date.parse(options.createdAt) : NaN;
-            pushChatMessage({
+            await saveMessage({
                 sessionId,
                 role: "assistant",
                 content: shortcutMarker.text,
@@ -1133,7 +1139,7 @@ export async function parseAndSaveResponse(
                 senderCharacterId: options?.senderCharacterId,
                 senderName: options?.senderName,
             });
-            pushChatMessage({
+            await saveMessage({
                 sessionId,
                 role: "system",
                 content: `发出快捷动作「${shortcutMarker.name}」`,
@@ -1163,9 +1169,9 @@ export async function parseAndSaveResponse(
         const seq = timeSeq++;
         return Number.isFinite(sourceCreatedAt) ? new Date(sourceCreatedAt + seq).toISOString() : undefined;
     };
-    const saveShortcutMarkerPair = () => {
+    const saveShortcutMarkerPair = async () => {
         if (!shortcutMarker) return;
-        savedMessages.push(pushChatMessage({
+        savedMessages.push(await saveMessage({
             sessionId,
             role: "assistant",
             content: shortcutMarker.text,
@@ -1175,7 +1181,7 @@ export async function parseAndSaveResponse(
             senderCharacterId: options?.senderCharacterId,
             senderName: options?.senderName,
         }));
-        savedMessages.push(pushChatMessage({
+        savedMessages.push(await saveMessage({
             sessionId,
             role: "system",
             content: `发出快捷动作「${shortcutMarker.name}」`,
@@ -1184,10 +1190,10 @@ export async function parseAndSaveResponse(
         }));
     };
     for (let i = 0; i < filteredParts.length; i++) {
-        if (i === markerPartIdx) saveShortcutMarkerPair();
+        if (i === markerPartIdx) await saveShortcutMarkerPair();
         const generatedPart = buildGeneratedFollowUpImageMessage(filteredParts[i]);
         const createdAt = nextCreatedAt();
-        const saved = pushChatMessage({
+        const saved = await saveMessage({
             sessionId,
             role: "assistant",
             content: generatedPart.content,
@@ -1218,7 +1224,7 @@ export async function parseAndSaveResponse(
         }
         savedMessages.push(saved);
     }
-    if (markerPartIdx >= filteredParts.length) saveShortcutMarkerPair();
+    if (markerPartIdx >= filteredParts.length) await saveShortcutMarkerPair();
 
     await dispatchBackgroundMessagesOneByOne(sessionId, savedMessages, options?.silent === true);
     if (imageReplacementTasks.length > 0) {
