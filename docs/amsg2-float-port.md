@@ -106,31 +106,24 @@ is SullyOS AMSG2 source, especially:
   from all legacy push tables.
 
 
-## 2026-12-12 runner integration audit
+## 2026-12-14 shared provider profile integration
 
-- Verified that Float's shared provider adapter is `lib/llm-provider-adapter.ts`
-  and the regular chat path invokes it through `sendLLMRequest` in
-  `lib/chat-engine.ts`. That chat engine also contains client/runtime dependencies,
-  so a server runner must use the provider adapter directly rather than importing
-  the full chat engine.
-- AMSG2 Fire Packs intentionally contain prompt messages but no `ApiConfig` or
-  provider secret. Float's `ApiConfig` includes an API key and is part of local
-  application settings; the server cannot safely assume it can read the currently
-  selected provider from the Fire Pack.
-- Therefore the runner must not guess a provider, silently fall back to a default,
-  or put credentials into the Fire Pack. Before enabling generation, implement a
-  separate AMSG2 provider-profile channel: accept the currently bound provider
-  configuration over the authenticated app route, encrypt it server-side using a
-  distinct AMSG2 key-derivation domain and account/session AAD, and store it in a
-  separate table. Include the generation preset required by Float's adapter, but
-  never include it in the prompt Fire Pack.
-- The runner then decrypts that provider profile, constructs the request with
-  `buildProviderRequest`, calls the provider, and parses with
-  `parseProviderResponse`. It must re-check the engine lock before generation
-  and before outbox completion.
-- Audit correction: the renderer referenced the self-log helper before it was
-  defined in the branch snapshot. The helper/type are now explicitly present in
-  `lib/amsg2-fire-pack.ts`; verify this module in CI before further runner work.
-- No provider profile, runner endpoint, cron, or production database migration has
-  been deployed. AMSG2 remains disabled until those pieces and inbox acknowledgement
-  are complete.
+- Verified that Float resolves the exact current chat API and preset in
+  `buildChatPromptMessages` via the normal binding cascade:
+  global defaults → app defaults → character defaults → character app override.
+- Verified the adapter exports `buildProviderRequest` and
+  `parseProviderResponse`. The future runner must call this adapter directly and
+  must not import the browser-dependent chat engine.
+- Added an authenticated `/api/amsg2/provider-profile` route and a separate
+  `amsg2_provider_profiles` storage contract. During a normal 1:1 chat turn, the
+  client reuses the exact `ApiConfig` and `PresetConfig` returned by
+  `buildChatPromptMessages`; it sends provider credentials/model/base URL and
+  generation sampling parameters. No second user-facing API configuration is needed.
+- Provider credentials are encrypted server-side with AES-256-GCM under a distinct
+  AMSG2 provider-profile derivation domain and account/session AAD. The encrypted
+  profile is stored separately from Fire Pack. The task-creation RPC refuses to
+  schedule unless the matching account/session/character provider profile exists.
+- This is the sync/storage path only. The runner still needs to read/decrypt the
+  profile, invoke the adapter, apply provider-specific response handling, and re-check
+  the engine lock. No production schema has been applied and no runner, cron, or inbox
+  acknowledgement has been deployed. AMSG2 remains disabled.
