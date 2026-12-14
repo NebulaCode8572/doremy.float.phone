@@ -149,7 +149,7 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
         body: JSON.stringify({ p_task_id: task.id }),
       });
       if (!skipped.ok) throw new Error(skipped.error);
-      return "done";
+      return skipped.data ? "done" : "cancelled";
     }
     if (!rawText) throw new Error("Provider returned an empty message");
 
@@ -164,6 +164,7 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
     });
     if (!completed.ok) throw new Error(completed.error);
     if (completed.data === "deferred") return "retry";
+    if (completed.data === "failed") return "failed";
     if (completed.data !== "done") return "cancelled";
 
     // Push is only a wake-up hint. The durable source remains the AMSG2-only outbox.
