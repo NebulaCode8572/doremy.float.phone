@@ -61,6 +61,8 @@ import {
 import { setDebugPromptSnapshot, type DebugPromptSnapshot } from "./debug-store";
 import { extractFinishReason } from "./api-helpers";
 import { fetchLlmPayload } from "./llm-http";
+import { loadProactiveMessageSettings } from "./proactive-message-settings";
+import { syncAmsg2ProviderProfile } from "./amsg2-provider-profile-client";
 import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
@@ -2765,6 +2767,21 @@ async function generateChatCompletionCore(
     bailoutRef: ReplyBailoutRef,
 ): Promise<ChatCompletionResult> {
     const { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled } = await buildChatPromptMessages(session, history, options);
+    // Keep the cloud runner's provider profile aligned with the exact API/preset
+    // already resolved for this character's normal chat. Never place credentials
+    // inside the Fire Pack or prompt messages.
+    if ( typeof window !== "undefined" && loadProactiveMessageSettings().engine === "amsg2" ) {
+        try {
+            await syncAmsg2ProviderProfile({
+                sessionId: session.id,
+                characterId: character.id,
+                apiConfig: config,
+                preset,
+            });
+        } catch (error) {
+            console.warn("[AMSG2] Provider profile sync failed; cloud scheduling must remain unavailable.", error);
+        }
+    }
     await routeChatImagesThroughGlobalVision(llmMessages, options?.signal);
     const requestAppTags = mergeAppTags(options?.appTags, options?.promptProfile?.appTags, options?.appId ?? "chat");
 
