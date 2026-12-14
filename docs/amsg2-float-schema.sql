@@ -846,8 +846,20 @@ begin
   end if;
 
   if v_task.attempts < greatest(1, least(coalesce(p_max_attempts, 3), 5)) then
-    update public.amsg2_tasks set status = 'pending', lease_until = null, claim_token = null, fire_authorized_at = null,
-      result_note = left(coalesce(p_error, 'runner failed'), 500), updated_at = now()
+    -- Back off transient provider/network failures instead of burning all
+    -- attempts on consecutive one-minute runner ticks. Attempts are counted
+    -- when claimed: 1m after attempt 1, 2m after attempt 2, capped at 15m.
+    update public.amsg2_tasks
+      set status = 'pending',
+          fire_at = greatest(
+            fire_at,
+            now() + make_interval(mins => least(15, power(2, greatest(0, attempts - 1))::integer))
+          ),
+          lease_until = null,
+          claim_token = null,
+          fire_authorized_at = null,
+          result_note = left(coalesce(p_error, 'runner failed'), 500),
+          updated_at = now()
       where id = p_task_id;
     return 'retry';
   end if;
