@@ -217,7 +217,7 @@ set search_path = ''
 as $
 declare
   v_settings public.amsg2_user_settings;
-  v_activity_at timestamptz := clock_timestamp();
+  v_activity_at timestamptz;
 begin
   select * into v_settings
   from public.amsg2_user_settings
@@ -227,6 +227,8 @@ begin
   if not found or v_settings.active_engine is distinct from 'amsg2' then
     return false;
   end if;
+
+  v_activity_at := clock_timestamp();
 
   update public.amsg2_fire_packs
     set last_user_message_at = greatest(coalesce(last_user_message_at, v_activity_at), v_activity_at),
