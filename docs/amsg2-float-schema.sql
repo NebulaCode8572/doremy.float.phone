@@ -65,8 +65,8 @@ create index if not exists amsg2_tasks_due_idx
   on public.amsg2_tasks (status, fire_at);
 create index if not exists amsg2_tasks_user_session_idx
   on public.amsg2_tasks (user_id, session_id, created_at desc);
-create unique index if not exists amsg2_tasks_one_pending_per_session_idx
-  on public.amsg2_tasks (user_id, session_id)
+create index if not exists amsg2_tasks_active_session_idx
+  on public.amsg2_tasks (user_id, session_id, fire_at)
   where status in ('pending', 'running');
 
 create table if not exists public.amsg2_outbox (
@@ -143,6 +143,35 @@ begin
       and p.character_id = p_character_id
   ) then
     raise exception 'The current bound chat provider profile must sync before scheduling';
+  end if;
+
+  if p_fire_at < now() + interval '1 minute' then
+    raise exception 'AMSG2 tasks must be scheduled at least one minute ahead';
+  end if;
+
+  if exists (
+    select 1 from public.amsg2_outbox o
+    where o.user_id = p_user_id
+      and o.created_at > now() - interval '60 minutes'
+  ) or exists (
+    select 1 from public.amsg2_tasks t
+    where t.user_id = p_user_id
+      and t.status in ('pending', 'running')
+      and abs(extract(epoch from (t.fire_at - p_fire_at))) < 3600
+  ) then
+    raise exception 'AMSG2 requires at least 60 minutes between proactive messages';
+  end if;
+
+  if (
+    select count(*) from public.amsg2_outbox o
+    join public.amsg2_fire_packs fp
+      on fp.user_id = o.user_id and fp.session_id = o.session_id
+    where o.user_id = p_user_id
+      and o.session_id = p_session_id
+      and fp.last_user_message_at is not null
+      and o.created_at > fp.last_user_message_at
+  ) >= coalesce(v_settings.max_consecutive_no_reply, 2) then
+    raise exception 'AMSG2 consecutive unanswered message limit reached';
   end if;
 
   insert into public.amsg2_tasks (
