@@ -22,10 +22,6 @@ export async function GET(request: Request) {
     const account = await getCurrentAccount(request);
     if (!account) return NextResponse.json({ ok: false, error: "未登录。" }, { status: 401 });
     const url = new URL(request.url);
-    const deviceId = cleanAccountText(url.searchParams.get("deviceId"), 64);
-    if (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(deviceId)) {
-      return NextResponse.json({ ok: false, error: "设备标识无效。" }, { status: 400 });
-    }
     const requestedSessions = (url.searchParams.get("sessions") || "")
       .split(",")
       .map(value => cleanAccountText(value, 180))
@@ -34,11 +30,10 @@ export async function GET(request: Request) {
     if (requestedSessions.length === 0) {
       return NextResponse.json({ ok: true, entries: [] }, { headers: { "Cache-Control": "no-store" } });
     }
-    const result = await supabaseRestFetch<InboxRow[]>("rpc/amsg2_get_inbox_for_device", {
+    const result = await supabaseRestFetch<InboxRow[]>("rpc/amsg2_get_inbox", {
       method: "POST",
       body: JSON.stringify({
         p_user_id: account.id,
-        p_device_id: deviceId,
         p_session_ids: requestedSessions,
         p_limit: 50,
       }),
@@ -60,16 +55,12 @@ export async function POST(request: Request) {
     if (!account) return NextResponse.json({ ok: false, error: "未登录。" }, { status: 401 });
     const parsed = await readLimitedJson(request, 8_000);
     if (!parsed.ok) return NextResponse.json({ ok: false, error: parsed.error }, { status: parsed.status });
-    const deviceId = cleanAccountText(parsed.value.deviceId, 64);
-    if (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(deviceId)) {
-      return NextResponse.json({ ok: false, error: "设备标识无效。" }, { status: 400 });
-    }
     const rawIds = Array.isArray(parsed.value.ids) ? parsed.value.ids : [];
     const ids = [...new Set(rawIds.map(value => cleanAccountText(value, 180)).filter(Boolean))].slice(0, 50);
     if (ids.length === 0) return NextResponse.json({ ok: true, acknowledged: 0 });
-    const result = await supabaseRestFetch<number>("rpc/amsg2_ack_outbox_for_device", {
+    const result = await supabaseRestFetch<number>("rpc/amsg2_ack_outbox", {
       method: "POST",
-      body: JSON.stringify({ p_user_id: account.id, p_device_id: deviceId, p_ids: ids }),
+      body: JSON.stringify({ p_user_id: account.id, p_ids: ids }),
     });
     if (!result.ok) throw new Error(result.error);
     return NextResponse.json({ ok: true, acknowledged: Number(result.data) || 0 });
