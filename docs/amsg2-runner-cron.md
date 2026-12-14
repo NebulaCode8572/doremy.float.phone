@@ -68,7 +68,7 @@ select cron.schedule(
 );
 ```
 
-The runner claims at most one due task per invocation. Task claiming is atomic,
+The runner claims at most one due task per invocation. Transient provider/network failures return to `pending` with exponential retry backoff: 1 minute after the first failed attempt and 2 minutes after the second, before terminal failure at the configured attempt limit. Task claiming is atomic,
 so overlapping ticks cannot claim the same task. The HTTP timeout is set below
 the app route's 60-second execution limit and above the provider request's
 45-second timeout.
