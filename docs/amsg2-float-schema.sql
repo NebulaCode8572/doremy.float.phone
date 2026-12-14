@@ -150,7 +150,7 @@ begin
   end if;
   -- A schedule must be created from a context pack synced during the current
   -- chat turn, not from an old pack left behind by a previous session visit.
-  if v_pack.updated_at < now() - interval '15 minutes' then
+  if v_pack.context_built_at < now() - interval '15 minutes' then
     raise exception 'The AMSG2 Fire Pack is stale; sync the latest chat context before scheduling';
   end if;
 
@@ -512,10 +512,10 @@ begin
         ),
         context_built_at = excluded.context_built_at,
         updated_at = now()
-    where public.amsg2_fire_packs.context_built_at <= excluded.context_built_at
+    where public.amsg2_fire_packs.context_built_at < excluded.context_built_at
   returning revision into v_revision;
 
-  -- A delayed older request is ignored instead of overwriting newer chat context.
+  -- Equal or older timestamps are ignored; the client generates monotonic timestamps per session.
   if not found then
     select revision into v_revision
     from public.amsg2_fire_packs
