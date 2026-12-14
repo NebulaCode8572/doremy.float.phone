@@ -47,7 +47,10 @@ function cleanApiConfig(value: unknown): Record<string, unknown> | null {
   if (baseUrl) {
     try {
       const parsed = new URL(baseUrl);
-      if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") return null;
+      if (parsed.protocol !== "https:") return null;
+      const host = parsed.hostname.toLowerCase();
+      if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")
+        || host.endsWith(".internal") || /^\d+(?:\.\d+){3}$/.test(host) || host.startsWith("[")) return null;
     } catch { return null; }
   }
   return {
