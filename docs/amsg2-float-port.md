@@ -43,10 +43,15 @@ is SullyOS AMSG2 source, especially:
 
 - The runner writes the generated text to `amsg2_outbox` before attempting notification.
 - Notification is a wake-up hint only; it is not the message transport or source of truth.
-- The client fetches unconsumed AMSG2 outbox rows on app startup, foreground return, and
-  Shell realtime reconnect.
-- The client persists a message idempotently into the matching session before acking
-  `consumed_at`. A failed local save must leave the row unconsumed for retry.
+- The client fetches AMSG2 outbox rows on app startup, foreground return, and Shell
+  realtime reconnect, scoped to the sessions present on that installation.
+- Each installation keeps a stable UUID and has independent acknowledgement rows in
+  `amsg2_outbox_device_acks`. Acknowledging on one device must never hide the message
+  from another device that has not imported it yet.
+- The client waits for the parsed message writes to finish in IndexedDB before recording
+  the per-device acknowledgement. A failed local save remains available for retry.
+- The legacy `consumed_at` column is retained for compatibility/inspection but is not
+  used as the AMSG2 delivery gate.
 - Legacy outbox rows are never returned by AMSG2 endpoints, and vice versa.
 
 ## User-selected pacing
@@ -224,3 +229,21 @@ is SullyOS AMSG2 source, especially:
   schema-qualified application tables.
 - These are SQL migration draft changes; they are not active until the schema
   migration is reviewed and applied to Supabase.
+
+
+## 2026-12-14 durable inbox and multi-device delivery
+
+- AMSG2 parsing now has an opt-in `awaitPersistence` mode. The inbox consumer uses
+  Float's `pushChatMessageAndPersist` path for every parsed message, including hidden
+  metadata and shortcut marker pairs, and only queues the ACK after those writes finish.
+- The inbox consumer requests sessions in bounded batches of 50, avoiding the former
+  first-100-session cutoff. ACK requests are also sent in batches of at most 50.
+- Added `amsg2_outbox_device_acks`, plus the service-role-only
+  `amsg2_get_inbox_for_device` and `amsg2_ack_outbox_for_device` RPCs. The account ID
+  is always derived from the authenticated server session; the client-supplied UUID
+  identifies only the installation.
+- The regression suite now plans 38 assertions, including two-device visibility,
+  per-device acknowledgement isolation, idempotent ACK, account isolation, and invalid
+  device identifier rejection.
+- This remains feature-branch code. The SQL migration has not been applied to production,
+  and device/offline behavior still requires local Supabase and real-device validation.
