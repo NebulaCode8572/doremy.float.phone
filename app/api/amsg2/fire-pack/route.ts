@@ -30,10 +30,13 @@ export async function PUT(request: Request) {
       return NextResponse.json({ ok: false, error: "Fire Pack 参数不完整。" }, { status: 400 });
     }
     const record = pack as Record<string, unknown>;
+    const builtAt = Number(record.builtAt);
     if (record.version !== 1 || record.sessionId !== sessionId || record.characterId !== characterId
       || !Array.isArray(record.messages) || typeof record.timeZone !== "string"
-      || !Number.isFinite(Number(record.builtAt))) {
-      return NextResponse.json({ ok: false, error: "Fire Pack 结构或会话身份不匹配。" }, { status: 400 });
+      || !Number.isFinite(builtAt)
+      || builtAt < Date.now() - 15 * 60_000
+      || builtAt > Date.now() + 5 * 60_000) {
+      return NextResponse.json({ ok: false, error: "Fire Pack 结构、时间或会话身份不匹配。" }, { status: 400 });
     }
 
     const plainJson = JSON.stringify(pack);
