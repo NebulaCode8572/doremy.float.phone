@@ -11,10 +11,12 @@ create temporary table amsg2_test_fixture (
   session_id text not null,
   character_id text not null,
   task_id text not null,
-  context_at timestamptz not null
+  context_at timestamptz not null,
+  first_claim_token uuid,
+  second_claim_token uuid
 ) on commit drop;
 
-insert into amsg2_test_fixture values (
+insert into amsg2_test_fixture (user_id, session_id, character_id, task_id, context_at) values (
   'amsg2-test-' || gen_random_uuid()::text,
   'session-' || gen_random_uuid()::text,
   'character-' || gen_random_uuid()::text,
@@ -22,7 +24,7 @@ insert into amsg2_test_fixture values (
   clock_timestamp()
 );
 
-select extensions.plan(24);
+select extensions.plan(28);
 
 -- 1. All private AMSG2 tables must have RLS enabled.
 select extensions.ok((
@@ -198,12 +200,35 @@ select extensions.is(
   1,
   'claim increments attempts'
 );
+update amsg2_test_fixture set first_claim_token = (
+  select claim_token from public.amsg2_tasks where id = (select task_id from amsg2_test_fixture)
+);
+select extensions.ok((select first_claim_token is not null from amsg2_test_fixture), 'claim creates a fencing token');
 
--- 15. A claimed task passes the final gate.
+-- Expire the first lease and reclaim it. The new worker must receive a different token.
+update public.amsg2_tasks set lease_until = now() - interval '1 second'
+where id = (select task_id from amsg2_test_fixture);
+select public.amsg2_claim_due_tasks(1);
+update amsg2_test_fixture set second_claim_token = (
+  select claim_token from public.amsg2_tasks where id = (select task_id from amsg2_test_fixture)
+);
+select extensions.ok((select second_claim_token is not null and second_claim_token <> first_claim_token from amsg2_test_fixture), 'reclaim rotates the fencing token');
 select extensions.is(
-  public.amsg2_authorize_fire_task((select task_id from amsg2_test_fixture)),
+  public.amsg2_authorize_fire_task((select task_id from amsg2_test_fixture), (select first_claim_token from amsg2_test_fixture)),
+  'not_running'::text,
+  'stale worker cannot authorize after lease reclaim'
+);
+select extensions.is(
+  public.amsg2_fail_task((select task_id from amsg2_test_fixture), (select first_claim_token from amsg2_test_fixture), 'stale worker', 3),
+  'not_running'::text,
+  'stale worker cannot fail or mutate the reclaimed task'
+);
+
+-- 15. The current claim passes the final gate.
+select extensions.is(
+  public.amsg2_authorize_fire_task((select task_id from amsg2_test_fixture), (select second_claim_token from amsg2_test_fixture)),
   'allowed'::text,
-  'eligible task receives fire authorization'
+  'current worker receives fire authorization'
 );
 
 -- 16. A user message arriving during generation cancels the send.
@@ -212,7 +237,7 @@ set last_user_message_at = clock_timestamp()
 where user_id = (select user_id from amsg2_test_fixture)
   and session_id = (select session_id from amsg2_test_fixture);
 select extensions.is(
-  public.amsg2_complete_task((select task_id from amsg2_test_fixture), 'must not send', 'outbox-cancelled'),
+  public.amsg2_complete_task((select task_id from amsg2_test_fixture), (select second_claim_token from amsg2_test_fixture), 'must not send', 'outbox-cancelled'),
   'cancelled'::text,
   'new user reply cancels generated proactive content'
 );
@@ -245,21 +270,21 @@ update public.amsg2_tasks set fire_at = now() - interval '1 minute'
 where id = (select task_id from amsg2_test_fixture);
 select public.amsg2_claim_due_tasks(1);
 select extensions.is(
-  public.amsg2_authorize_fire_task((select task_id from amsg2_test_fixture)),
+  public.amsg2_authorize_fire_task((select task_id from amsg2_test_fixture), (select claim_token from public.amsg2_tasks where id = (select task_id from amsg2_test_fixture))),
   'allowed'::text,
   'second eligible task receives fire authorization'
 );
 
 -- 18. Completion persists the message and marks the task done.
 select extensions.is(
-  public.amsg2_complete_task((select task_id from amsg2_test_fixture), 'hello from AMSG2', 'outbox-success'),
+  public.amsg2_complete_task((select task_id from amsg2_test_fixture), (select claim_token from public.amsg2_tasks where id = (select task_id from amsg2_test_fixture)), 'hello from AMSG2', 'outbox-success'),
   'done'::text,
   'successful completion commits to AMSG2 outbox'
 );
 
 -- 19. A repeated completion is idempotent.
 select extensions.is(
-  public.amsg2_complete_task((select task_id from amsg2_test_fixture), 'duplicate body', 'outbox-duplicate'),
+  public.amsg2_complete_task((select task_id from amsg2_test_fixture), (select claim_token from public.amsg2_tasks where id = (select task_id from amsg2_test_fixture)), 'duplicate body', 'outbox-duplicate'),
   'done'::text,
   'repeated completion confirms the existing durable result'
 );
