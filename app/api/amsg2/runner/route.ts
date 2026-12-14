@@ -188,7 +188,7 @@ export async function POST(request: Request) {
     const key = await getOrCreatePushPayloadKey();
     const claimed = await supabaseRestFetch<ClaimedTask[]>("rpc/amsg2_claim_due_tasks", {
       method: "POST",
-      body: JSON.stringify({ p_limit: 10 }),
+      body: JSON.stringify({ p_limit: 1 }),
     });
     if (!claimed.ok) throw new Error(claimed.error);
 
