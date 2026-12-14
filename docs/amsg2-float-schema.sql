@@ -99,48 +99,27 @@ create index if not exists amsg2_outbox_user_idx
 create unique index if not exists amsg2_outbox_task_uidx
   on public.amsg2_outbox (task_id);
 
--- AMSG2 delivery acknowledgements are per installation, not global. A message
--- remains available to every device that has not durably imported it locally.
-create table if not exists public.amsg2_outbox_device_acks (
-  user_id text not null,
-  outbox_id text not null references public.amsg2_outbox(id) on delete cascade,
-  device_id text not null,
-  acknowledged_at timestamptz not null default now(),
-  primary key (user_id, outbox_id, device_id)
-);
-
-create index if not exists amsg2_outbox_device_acks_lookup_idx
-  on public.amsg2_outbox_device_acks (user_id, device_id, outbox_id);
-
 alter table public.amsg2_user_settings enable row level security;
 alter table public.amsg2_fire_packs enable row level security;
 alter table public.amsg2_provider_profiles enable row level security;
 alter table public.amsg2_tasks enable row level security;
 alter table public.amsg2_outbox enable row level security;
-alter table public.amsg2_outbox_device_acks enable row level security;
 
--- The app accesses these records only through the authenticated Edge Function
--- gateway using the server-side service role. No direct Data API access.
+-- The app accesses these records only through the authenticated server gateway.
 revoke all on public.amsg2_user_settings from anon, authenticated;
 revoke all on public.amsg2_fire_packs from anon, authenticated;
 revoke all on public.amsg2_provider_profiles from anon, authenticated;
 revoke all on public.amsg2_tasks from anon, authenticated;
 revoke all on public.amsg2_outbox from anon, authenticated;
-revoke all on public.amsg2_outbox_device_acks from anon, authenticated;
 grant all on public.amsg2_user_settings to service_role;
 grant all on public.amsg2_fire_packs to service_role;
 grant all on public.amsg2_provider_profiles to service_role;
 grant all on public.amsg2_tasks to service_role;
 grant all on public.amsg2_outbox to service_role;
-grant all on public.amsg2_outbox_device_acks to service_role;
 
-
--- Fetch only messages not yet acknowledged by this installation. Global
--- consumed_at is intentionally not used: one device must never hide a message
--- from another device that shares the same chat session.
-create or replace function public.amsg2_get_inbox_for_device(
+-- Single-installation inbox: fetch rows not yet imported on this installation.
+create or replace function public.amsg2_get_inbox(
   p_user_id text,
-  p_device_id text,
   p_session_ids text[],
   p_limit integer default 50
 ) returns table(
@@ -159,21 +138,14 @@ as $$
   from public.amsg2_outbox o
   where o.user_id = p_user_id
     and o.session_id = any(coalesce(p_session_ids, array[]::text[]))
-    and not exists (
-      select 1 from public.amsg2_outbox_device_acks a
-      where a.user_id = o.user_id
-        and a.outbox_id = o.id
-        and a.device_id = p_device_id
-    )
+    and o.consumed_at is null
   order by o.created_at asc, o.id asc
   limit greatest(1, least(coalesce(p_limit, 50), 100));
 $$;
 
--- Acknowledge only rows owned by this account. Repeated ACKs are idempotent
--- and scoped to the installation UUID supplied by the client.
-create or replace function public.amsg2_ack_outbox_for_device(
+-- Mark rows imported only after the local IndexedDB write has completed.
+create or replace function public.amsg2_ack_outbox(
   p_user_id text,
-  p_device_id text,
   p_ids text[]
 ) returns integer
 language plpgsql
@@ -183,26 +155,21 @@ as $$
 declare
   v_count integer := 0;
 begin
-  if p_device_id !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$' then
-    raise exception 'Invalid AMSG2 device identifier';
-  end if;
-
-  insert into public.amsg2_outbox_device_acks (user_id, outbox_id, device_id)
-  select o.user_id, o.id, p_device_id
-  from public.amsg2_outbox o
-  where o.user_id = p_user_id
-    and o.id = any(coalesce(p_ids, array[]::text[]))
-  on conflict (user_id, outbox_id, device_id) do nothing;
+  update public.amsg2_outbox
+  set consumed_at = now()
+  where user_id = p_user_id
+    and id = any(coalesce(p_ids, array[]::text[]))
+    and consumed_at is null;
 
   get diagnostics v_count = row_count;
   return v_count;
 end;
 $$;
 
-revoke all on function public.amsg2_get_inbox_for_device(text,text,text[],integer) from public, anon, authenticated;
-revoke all on function public.amsg2_ack_outbox_for_device(text,text,text[]) from public, anon, authenticated;
-grant execute on function public.amsg2_get_inbox_for_device(text,text,text[],integer) to service_role;
-grant execute on function public.amsg2_ack_outbox_for_device(text,text,text[]) to service_role;
+revoke all on function public.amsg2_get_inbox(text,text[],integer) from public, anon, authenticated;
+revoke all on function public.amsg2_ack_outbox(text,text[]) from public, anon, authenticated;
+grant execute on function public.amsg2_get_inbox(text,text[],integer) to service_role;
+grant execute on function public.amsg2_ack_outbox(text,text[]) to service_role;
 
 
 -- Record user activity with server time and cancel scheduled/in-flight proactive
