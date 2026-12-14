@@ -7,6 +7,7 @@
  */
 
 export type Amsg2AnnounceMode = "silent" | "chat_bubble";
+export type Amsg2Mode = "auto" | "prompted";
 export type Amsg2TaskStatus = "pending" | "running" | "done" | "cancelled" | "failed";
 
 export type Amsg2FirePackEnvelope = {
@@ -30,6 +31,7 @@ export type Amsg2Task = {
     sessionId: string;
     characterId: string;
     fireAt: number;
+    mode: Amsg2Mode;
     intent: string;
     announceMode: Amsg2AnnounceMode;
     firePackRevision: number;
