@@ -71,21 +71,15 @@ is SullyOS AMSG2 source, especially:
   a server-side `active_engine` lock (`legacy` / `amsg2`).
 - Added AMSG2-only TypeScript contracts in `lib/amsg2-types.ts`.
 - Added `lib/amsg2-fire-pack.ts`: a runtime-neutral structured prompt pack and fire-time renderer with dynamic clock, elapsed-time, and task-instruction slots. It consumes messages from Float's existing prompt builder rather than rebuilding character/worldbook/memory rules in a parallel implementation.
-- Added a local engine discriminator to `ProactiveMessageSettings`; old installations
-  default to `legacy`.
+- The local engine discriminator is only a cache of the server-owned `amsg2_user_settings.active_engine`; old installations and missing schema default safely to `legacy`.
 - Added the first legacy-side guards: the old timed-wake tool, timed-wake bailout, idle
   reconnect bailout, and autonomous reservation path refuse to create legacy work when
   the selected engine is not `legacy`.
-- Added a settings-panel selector showing the two independent lines. AMSG2 remains
-  disabled in the UI until its isolated cloud API, fire runner, and inbox are deployed.
-- The old legacy strategy choice (`scheduled` / `autonomous`) remains nested under the
-  legacy line; it is not presented as the old-vs-new engine selector.
+- The existing settings panel keeps only the legacy strategy choice (`scheduled` / `autonomous`). There is no AMSG2 engine selector in the UI; the exclusive old/new engine choice is controlled server-side in Supabase.
 - Added isolated SQL RPC contracts for server-checked task creation (requires a current fire pack and active AMSG2 lock), atomic due-task claiming, transactional task completion plus AMSG2 outbox insertion, and switching the server-side engine lock. Switching to legacy cancels only pending/running AMSG2 tasks; it never touches legacy records.
 - Added an authenticated `/api/amsg2/fire-pack` upload endpoint. It derives the account from Float's existing account session, validates session/character identity, encrypts the serialized pack with AES-256-GCM under an AMSG2-specific key-derivation domain, binds ciphertext to account+session with AAD, and stores only the encrypted envelope through a revision-incrementing RPC. The browser never receives the shared encryption key. This is server-side encryption in transit-to-storage, not a client-side crypto bridge; it is an intentional Float adaptation using the existing authenticated server boundary, and must not be described as SullyOS's client-side encryption implementation.
-- The fire-pack helper is still not wired into the chat lifecycle. The normal prompt builder injects time context and other runtime sections before returning; integration must explicitly separate dynamic sections before treating its output as a reusable template.
-- No production schema has been applied, no Edge Function has been deployed, and no
-  AMSG2 tool is exposed yet. The AMSG2 engine must not be enabled until server-side
-  mode enforcement and the independent fire/delivery path are complete.
+- The Fire Pack is wired into the normal 1:1 chat lifecycle. Each successful relevant turn syncs the prompt built by Float's normal prompt assembler; AMSG2 scheduling is blocked if the current turn's Fire Pack or provider-profile sync fails.
+- No production schema has been applied and no runner/cron has been deployed. The AMSG2 tool and isolated fire/delivery code exist on this feature branch, but the engine must remain on legacy until the migration, deployment, secret, scheduler, and device checks are complete.
 
 
 ## 2026-12-12 continuity parity update
@@ -138,7 +132,7 @@ is SullyOS AMSG2 source, especially:
 - Added a separate authenticated `GET/POST /api/amsg2/inbox` pull/ack route and idempotent client consumer. The consumer runs on app startup, foreground return, and push wake-up; messages are parsed into the normal chat store using an AMSG2-specific response batch ID. A wake-up notification is sent only after the outbox commit.
 - Server-side scheduling enforces a one-hour minimum gap, unlimited daily count, and the two-unanswered-message limit. Multiple future tasks are allowed; there is no single-pending-task-per-session constraint.
 - Operational setup still remains: apply the SQL as a reviewed migration, set `AMSG2_RUNNER_SECRET`, schedule the runner endpoint (for example once per minute), and perform end-to-end device tests. No production database or cron has been changed; the AMSG2 engine switch remains unavailable until deployment and verification.
-- Added authenticated `PUT /api/amsg2/engine` and local-selector synchronization. Switching to AMSG2 updates the server-side exclusive engine lock; switching back to legacy cancels only pending/running AMSG2 tasks. The selector sync runs only when the selected engine actually changes.
+- Added authenticated read-only `GET /api/amsg2/engine`. Before a normal private-chat turn, the client refreshes its local capability-filter cache from Supabase; changing the exclusive engine remains a backend-only operation. The SQL switch RPC cancels only pending/running AMSG2 tasks when returning to legacy.
 
 
 ## 2026-12-14 fresh-context scheduling gate
