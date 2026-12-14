@@ -234,9 +234,9 @@ begin
 end;
 $$;
 
-revoke all on function public.amsg2_create_task(text,text,text,text,timestamptz,text,text) from public, anon, authenticated;
+revoke all on function public.amsg2_create_task(text,text,text,text,timestamptz,text,text,text) from public, anon, authenticated;
 revoke all on function public.amsg2_claim_due_tasks(integer) from public, anon, authenticated;
-grant execute on function public.amsg2_create_task(text,text,text,text,timestamptz,text,text) to service_role;
+grant execute on function public.amsg2_create_task(text,text,text,text,timestamptz,text,text,text) to service_role;
 grant execute on function public.amsg2_claim_due_tasks(integer) to service_role;
 
 
