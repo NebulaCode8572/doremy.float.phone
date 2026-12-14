@@ -54,16 +54,16 @@ export async function POST(request: Request) {
     const rawIds = Array.isArray(parsed.value.ids) ? parsed.value.ids : [];
     const ids = [...new Set(rawIds.map(value => cleanAccountText(value, 180)).filter(Boolean))].slice(0, 50);
     if (ids.length === 0) return NextResponse.json({ ok: true, acknowledged: 0 });
-    const result = await supabaseRestFetch<unknown[]>(
-      `amsg2_outbox?user_id=eq.${encodeSupabaseFilter(account.id)}&id=in.${encodeSupabaseFilter(`(${ids.join(",")})`)}&consumed_at=is.null`,
+    const result = await supabaseRestFetch<Array<{ id: string }>>(
+      `amsg2_outbox?user_id=eq.${encodeSupabaseFilter(account.id)}&id=in.${encodeSupabaseFilter(`(${ids.join(",")})`)}&consumed_at=is.null&select=id`,
       {
         method: "PATCH",
-        headers: { Prefer: "return=minimal" },
+        headers: { Prefer: "return=representation" },
         body: JSON.stringify({ consumed_at: new Date().toISOString() }),
       },
     );
     if (!result.ok) throw new Error(result.error);
-    return NextResponse.json({ ok: true, acknowledged: ids.length });
+    return NextResponse.json({ ok: true, acknowledged: result.data.length });
   } catch (error) {
     return NextResponse.json(
       { ok: false, error: formatSupabaseRestError(error instanceof Error ? error.message : String(error)) },
