@@ -56,6 +56,7 @@ export async function consumeAmsg2Inbox(options?: { force?: boolean }): Promise<
               silent: true,
               responseBatchId,
               createdAt: entry.created_at,
+              awaitPersistence: true,
             },
           );
           if (result.hasVisible) {
