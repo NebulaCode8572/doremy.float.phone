@@ -136,6 +136,8 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
       body: JSON.stringify(providerRequest.body),
       signal: AbortSignal.timeout(45_000),
       cache: "no-store",
+      // Never follow provider-controlled redirects from the server-side runner.
+      redirect: "error",
     });
     const responseText = await response.text();
     if (!response.ok) throw new Error(`Provider returned HTTP ${response.status}: ${responseText.slice(0, 700)}`);
