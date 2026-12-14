@@ -25,6 +25,7 @@ create table if not exists public.amsg2_fire_packs (
   character_id text not null,
   revision bigint not null default 1 check (revision > 0),
   fire_pack jsonb not null,
+  last_user_message_at timestamptz,
   updated_at timestamptz not null default now(),
   primary key (user_id, session_id)
 );
@@ -46,7 +47,8 @@ create table if not exists public.amsg2_tasks (
   session_id text not null,
   character_id text not null,
   fire_at timestamptz not null,
-  intent text not null,
+  mode text not null default 'auto' check (mode in ('auto', 'prompted')),
+  intent text not null default '',
   announce_mode text not null default 'silent'
     check (announce_mode in ('silent', 'chat_bubble')),
   status text not null default 'pending'
@@ -109,8 +111,9 @@ create or replace function public.amsg2_create_task(
   p_session_id text,
   p_character_id text,
   p_fire_at timestamptz,
-  p_intent text,
-  p_announce_mode text default 'silent'
+  p_intent text default '',
+  p_announce_mode text default 'silent',
+  p_mode text default 'auto'
 ) returns public.amsg2_tasks
 language plpgsql
 security definer
@@ -143,11 +146,12 @@ begin
   end if;
 
   insert into public.amsg2_tasks (
-    id, user_id, session_id, character_id, fire_at, intent,
+    id, user_id, session_id, character_id, fire_at, mode, intent,
     announce_mode, fire_pack_revision
   ) values (
     p_id, p_user_id, p_session_id, p_character_id, p_fire_at,
-    left(trim(p_intent), 300),
+    case when p_mode = 'prompted' then 'prompted' else 'auto' end,
+    left(trim(coalesce(p_intent, '')), 300),
     case when p_announce_mode = 'chat_bubble' then 'chat_bubble' else 'silent' end,
     v_pack.revision
   ) returning * into v_task;
@@ -246,7 +250,7 @@ begin
   on conflict (id) do nothing;
 
   update public.amsg2_tasks
-    set status = 'done', result_note = 'generated and persisted to AMSG2 outbox', updated_at = now()
+    set status = 'done', lease_until = null, result_note = 'generated and persisted to AMSG2 outbox', updated_at = now()
     where id = p_task_id;
   return true;
 end;
@@ -296,7 +300,8 @@ create or replace function public.amsg2_put_fire_pack(
   p_user_id text,
   p_session_id text,
   p_character_id text,
-  p_fire_pack jsonb
+  p_fire_pack jsonb,
+  p_last_user_message_at timestamptz default null
 ) returns bigint
 language plpgsql
 security definer
@@ -320,14 +325,15 @@ begin
   end if;
 
   insert into public.amsg2_fire_packs (
-    user_id, session_id, character_id, revision, fire_pack, updated_at
+    user_id, session_id, character_id, revision, fire_pack, last_user_message_at, updated_at
   ) values (
-    p_user_id, p_session_id, p_character_id, 1, p_fire_pack, now()
+    p_user_id, p_session_id, p_character_id, 1, p_fire_pack, p_last_user_message_at, now()
   )
   on conflict (user_id, session_id) do update
     set character_id = excluded.character_id,
         revision = public.amsg2_fire_packs.revision + 1,
         fire_pack = excluded.fire_pack,
+        last_user_message_at = excluded.last_user_message_at,
         updated_at = now()
   returning revision into v_revision;
 
@@ -335,8 +341,8 @@ begin
 end;
 $$;
 
-revoke all on function public.amsg2_put_fire_pack(text,text,text,jsonb) from public, anon, authenticated;
-grant execute on function public.amsg2_put_fire_pack(text,text,text,jsonb) to service_role;
+revoke all on function public.amsg2_put_fire_pack(text,text,text,jsonb,timestamptz) from public, anon, authenticated;
+grant execute on function public.amsg2_put_fire_pack(text,text,text,jsonb,timestamptz) to service_role;
 
 
 -- Rebuild the role's offline self-log from the AMSG2 outbox itself. Outbox rows
