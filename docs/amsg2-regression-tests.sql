@@ -24,7 +24,7 @@ insert into amsg2_test_fixture (user_id, session_id, character_id, task_id, cont
   clock_timestamp()
 );
 
-select extensions.plan(30);
+select extensions.plan(38);
 
 -- 1. All private AMSG2 tables must have RLS enabled.
 select extensions.ok((
@@ -34,10 +34,10 @@ select extensions.ok((
   where n.nspname = 'public'
     and c.relname in (
       'amsg2_user_settings', 'amsg2_fire_packs', 'amsg2_provider_profiles',
-      'amsg2_tasks', 'amsg2_outbox'
+      'amsg2_tasks', 'amsg2_outbox', 'amsg2_outbox_device_acks'
     )
     and c.relrowsecurity
-), 'RLS is enabled on all five AMSG2 tables');
+), 'RLS is enabled on all six AMSG2 tables');
 
 -- 2. The task outbox must enforce one durable message per task.
 select extensions.ok((
@@ -337,6 +337,57 @@ select extensions.ok((
   from public.amsg2_user_settings
   where user_id = (select user_id from amsg2_test_fixture)
 ), 'settings enforce no daily cap and at least a one-hour interval');
+
+-- 24-31. Inbox acknowledgements are isolated per installation.
+select extensions.is(
+  (select count(*)::integer from public.amsg2_get_inbox_for_device(
+    (select user_id from amsg2_test_fixture), '11111111-1111-4111-8111-111111111111',
+    array[(select session_id from amsg2_test_fixture)], 50
+  )), 1, 'device A can fetch the unacknowledged message'
+);
+select extensions.is(
+  (select count(*)::integer from public.amsg2_get_inbox_for_device(
+    (select user_id from amsg2_test_fixture), '22222222-2222-4222-8222-222222222222',
+    array[(select session_id from amsg2_test_fixture)], 50
+  )), 1, 'device B independently sees the same message'
+);
+select extensions.is(
+  public.amsg2_ack_outbox_for_device(
+    (select user_id from amsg2_test_fixture), '11111111-1111-4111-8111-111111111111',
+    array['outbox-success']
+  ), 1, 'device A acknowledgement is recorded'
+);
+select extensions.is(
+  (select count(*)::integer from public.amsg2_get_inbox_for_device(
+    (select user_id from amsg2_test_fixture), '11111111-1111-4111-8111-111111111111',
+    array[(select session_id from amsg2_test_fixture)], 50
+  )), 0, 'device A no longer receives its acknowledged message'
+);
+select extensions.is(
+  (select count(*)::integer from public.amsg2_get_inbox_for_device(
+    (select user_id from amsg2_test_fixture), '22222222-2222-4222-8222-222222222222',
+    array[(select session_id from amsg2_test_fixture)], 50
+  )), 1, 'device A acknowledgement does not hide it from device B'
+);
+select extensions.is(
+  public.amsg2_ack_outbox_for_device(
+    (select user_id from amsg2_test_fixture), '11111111-1111-4111-8111-111111111111',
+    array['outbox-success']
+  ), 0, 'repeated acknowledgement is idempotent'
+);
+select extensions.is(
+  public.amsg2_ack_outbox_for_device(
+    'another-account-' || gen_random_uuid()::text, '11111111-1111-4111-8111-111111111111',
+    array['outbox-success']
+  ), 0, 'another account cannot acknowledge this outbox row'
+);
+select extensions.throws_ok(
+  $select public.amsg2_ack_outbox_for_device(
+    (select user_id from amsg2_test_fixture), 'not-a-device-id', array['outbox-success']
+  )$,
+  'P0001', 'Invalid AMSG2 device identifier',
+  'invalid installation identifiers are rejected'
+);
 
 select * from extensions.finish();
 rollback;
