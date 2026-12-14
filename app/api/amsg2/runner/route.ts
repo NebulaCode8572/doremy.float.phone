@@ -26,6 +26,7 @@ type ClaimedTask = {
   intent: string;
   announce_mode: "silent" | "chat_bubble";
   attempts: number;
+  claim_token: string;
 };
 
 type EncryptedRow = {
@@ -62,14 +63,14 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
     if (await readEngine(task.user_id) !== "amsg2") {
       await supabaseRestFetch("rpc/amsg2_fail_task", {
         method: "POST",
-        body: JSON.stringify({ p_task_id: task.id, p_error: "AMSG2 is no longer active", p_max_attempts: 1 }),
+        body: JSON.stringify({ p_task_id: task.id, p_claim_token: task.claim_token, p_error: "AMSG2 is no longer active", p_max_attempts: 1 }),
       });
       return "cancelled";
     }
 
     const authorization = await supabaseRestFetch<string>("rpc/amsg2_authorize_fire_task", {
       method: "POST",
-      body: JSON.stringify({ p_task_id: task.id }),
+      body: JSON.stringify({ p_task_id: task.id, p_claim_token: task.claim_token }),
     });
     if (!authorization.ok) throw new Error(authorization.error);
     if (authorization.data === "deferred") return "retry";
@@ -146,7 +147,7 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
     if (rawText === "[[AMSG2_SKIP]]") {
       const skipped = await supabaseRestFetch<boolean>("rpc/amsg2_skip_task", {
         method: "POST",
-        body: JSON.stringify({ p_task_id: task.id }),
+        body: JSON.stringify({ p_task_id: task.id, p_claim_token: task.claim_token }),
       });
       if (!skipped.ok) throw new Error(skipped.error);
       return skipped.data ? "done" : "cancelled";
@@ -158,6 +159,7 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
       method: "POST",
       body: JSON.stringify({
         p_task_id: task.id,
+        p_claim_token: task.claim_token,
         p_raw_text: rawText.slice(0, 12_000),
         p_outbox_id: `amsg2_out_${crypto.randomUUID()}`,
       }),
@@ -185,7 +187,7 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 700);
     const failed = await supabaseRestFetch<string>("rpc/amsg2_fail_task", {
       method: "POST",
-      body: JSON.stringify({ p_task_id: task.id, p_error: message, p_max_attempts: 3 }),
+      body: JSON.stringify({ p_task_id: task.id, p_claim_token: task.claim_token, p_error: message, p_max_attempts: 3 }),
     });
     if (!failed.ok) throw new Error(`${message}; failure-state update failed: ${failed.error}`);
     return failed.data === "failed" ? "failed" : failed.data === "cancelled" ? "cancelled" : "retry";
