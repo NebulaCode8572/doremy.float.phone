@@ -31,3 +31,23 @@ export async function scheduleAmsg2Task(input: Amsg2ScheduleInput): Promise<{ id
   }
   return { id: result.task.id, fireAt: result.task.fire_at };
 }
+
+
+/** Record a user reply using server time and cancel this session's AMSG2 tasks. */
+export async function notifyAmsg2UserActivity(sessionId: string): Promise<void> {
+  const response = await fetch("/api/amsg2/activity", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId }),
+    cache: "no-store",
+  });
+  const result = await response.json().catch(() => ({})) as {
+    ok?: boolean;
+    active?: boolean;
+    error?: string;
+  };
+  if (!response.ok || result.ok !== true || result.active !== true) {
+    throw new Error(result.error || `AMSG2 activity sync failed (${response.status})`);
+  }
+}
