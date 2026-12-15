@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
+import { fetchAmsg2Provider } from "@/lib/server/amsg2-provider-url";
 
 import { buildProviderRequest, parseProviderResponse, type LlmRequestMessage } from "@/lib/llm-provider-adapter";
 import { renderAmsg2FirePack, type Amsg2FirePack, type Amsg2SelfLogEntry } from "@/lib/amsg2-fire-pack";
@@ -59,6 +60,7 @@ async function readEngine(userId: string): Promise<string> {
 }
 
 async function processTask(task: ClaimedTask, key: string, pushSubject: string): Promise<"done" | "cancelled" | "retry" | "failed"> {
+  let providerApiKey = "";
   try {
     if (await readEngine(task.user_id) !== "amsg2") {
       await supabaseRestFetch("rpc/amsg2_fail_task", {
@@ -128,19 +130,18 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
 
     const config = profile.apiConfig;
     if (!config?.apiKey || !config.defaultModel || !config.provider) throw new Error("Stored provider profile is incomplete");
+    providerApiKey = config.apiKey;
     const preset = profile.preset as PresetConfig;
     const providerRequest = buildProviderRequest(config, preset, messages);
-    const response = await fetch(providerRequest.url, {
+    const response = await fetchAmsg2Provider(providerRequest.url, {
       method: "POST",
       headers: providerRequest.headers,
       body: JSON.stringify(providerRequest.body),
       signal: AbortSignal.timeout(45_000),
       cache: "no-store",
-      // Never follow provider-controlled redirects from the server-side runner.
-      redirect: "error",
     });
-    const responseText = await response.text();
-    if (!response.ok) throw new Error(`Provider returned HTTP ${response.status}: ${responseText.slice(0, 700)}`);
+    const responseText = response.text;
+    if (!response.ok) throw new Error(`Provider returned HTTP ${response.status}`);
     let responseData: unknown;
     try { responseData = JSON.parse(responseText); }
     catch { throw new Error("Provider returned invalid JSON"); }
@@ -186,7 +187,8 @@ async function processTask(task: ClaimedTask, key: string, pushSubject: string):
     }
     return "done";
   } catch (error) {
-    const message = (error instanceof Error ? error.message : String(error)).slice(0, 700);
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    const message = (providerApiKey ? rawMessage.split(providerApiKey).join("[redacted]") : rawMessage).slice(0, 700);
     const failed = await supabaseRestFetch<string>("rpc/amsg2_fail_task", {
       method: "POST",
       body: JSON.stringify({ p_task_id: task.id, p_claim_token: task.claim_token, p_error: message, p_max_attempts: 3 }),
