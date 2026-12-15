@@ -211,7 +211,7 @@ select extensions.throws_ok(
   'task creation rejects a character that does not own the current Fire Pack'
 );
 
--- 42. A second task inside the account-wide 60-minute window is rejected.
+-- 16. A second task inside the account-wide 60-minute window is rejected.
 select extensions.throws_ok(
   format(
     'select public.amsg2_create_task(%L, %L, %L, %L, now() + interval ''30 minutes'')',
@@ -275,14 +275,14 @@ select extensions.is(
   'stale worker cannot skip a reclaimed task'
 );
 
--- 43. The current claim passes the final gate.
+-- 25. The current claim passes the final gate.
 select extensions.is(
   public.amsg2_authorize_fire_task((select task_id from amsg2_test_fixture), (select second_claim_token from amsg2_test_fixture)),
   'allowed'::text,
   'current worker receives fire authorization'
 );
 
--- 18. A user message arriving during generation cancels the send.
+-- 26. A user message arriving during generation cancels the send.
 update public.amsg2_fire_packs
 set last_user_message_at = clock_timestamp()
 where user_id = (select user_id from amsg2_test_fixture)
@@ -293,7 +293,7 @@ select extensions.is(
   'new user reply cancels generated proactive content'
 );
 
--- 19. The cancelled task leaves no outbox row.
+-- 27. The cancelled task leaves no outbox row.
 select extensions.is(
   (select count(*)::integer from public.amsg2_outbox where task_id = (select task_id from amsg2_test_fixture)),
   0,
@@ -326,28 +326,28 @@ select extensions.is(
   'second eligible task receives fire authorization'
 );
 
--- 20. Completion persists the message and marks the task done.
+-- 28. Completion persists the message and marks the task done.
 select extensions.is(
   public.amsg2_complete_task((select task_id from amsg2_test_fixture), (select claim_token from public.amsg2_tasks where id = (select task_id from amsg2_test_fixture)), 'hello from AMSG2', 'outbox-success'),
   'done'::text,
   'successful completion commits to AMSG2 outbox'
 );
 
--- 21. A repeated completion is idempotent.
+-- 29. A repeated completion is idempotent.
 select extensions.is(
   public.amsg2_complete_task((select task_id from amsg2_test_fixture), (select claim_token from public.amsg2_tasks where id = (select task_id from amsg2_test_fixture)), 'duplicate body', 'outbox-duplicate'),
   'done'::text,
   'repeated completion confirms the existing durable result'
 );
 
--- 22. The unique task index keeps exactly one outbox row.
+-- 30. The unique task index keeps exactly one outbox row.
 select extensions.is(
   (select count(*)::integer from public.amsg2_outbox where task_id = (select task_id from amsg2_test_fixture)),
   1,
   'repeated completion creates no duplicate outbox row'
 );
 
--- 23. Engine switch cancels pending/running AMSG2 work without touching outbox.
+-- 31. Engine switch cancels pending/running AMSG2 work without touching outbox.
 insert into public.amsg2_tasks (
   id, user_id, session_id, character_id, fire_at, fire_pack_revision
 ) values (
@@ -365,21 +365,21 @@ select extensions.is(
   'switching to legacy cancels pending AMSG2 tasks'
 );
 
--- 24. Legacy switching does not delete the already committed AMSG2 outbox row.
+-- 32. Legacy switching does not delete the already committed AMSG2 outbox row.
 select extensions.is(
   (select count(*)::integer from public.amsg2_outbox where user_id = (select user_id from amsg2_test_fixture)),
   1,
   'engine switch preserves durable AMSG2 outbox history'
 );
 
--- 25. The configured defaults preserve no daily cap and a 60-minute minimum.
+-- 33. The configured defaults preserve no daily cap and a 60-minute minimum.
 select extensions.ok((
   select daily_limit = 0 and min_interval_minutes >= 60
   from public.amsg2_user_settings
   where user_id = (select user_id from amsg2_test_fixture)
 ), 'settings enforce no daily cap and at least a one-hour interval');
 
--- 26-31. Single-installation inbox import and acknowledgement.
+-- 34-39. Single-installation inbox import and acknowledgement.
 select extensions.is(
   (select count(*)::integer from public.amsg2_get_inbox(
     (select user_id from amsg2_test_fixture),
@@ -417,7 +417,7 @@ select extensions.is(
   ), 0, 'another account cannot acknowledge this outbox row'
 );
 
--- 34-36. Transient runner failures back off instead of retrying on every cron tick.
+-- 41-43. Transient runner failures back off instead of retrying on every cron tick.
 update amsg2_test_fixture set task_id = 'retry-' || gen_random_uuid()::text;
 select public.amsg2_create_task(
   (select task_id from amsg2_test_fixture),
@@ -450,7 +450,7 @@ select extensions.ok(
   'first retry is delayed by exponential backoff rather than immediately due'
 );
 
--- 37-40. A user reply cancels this session's AMSG2 work.
+-- 44-47. A user reply cancels this session's AMSG2 work.
 select public.amsg2_set_active_engine((select user_id from amsg2_test_fixture), 'amsg2');
 update public.amsg2_fire_packs
 set last_user_message_at = now() - interval '2 hours'
