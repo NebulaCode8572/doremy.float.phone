@@ -73,6 +73,21 @@ so overlapping ticks cannot claim the same task. The HTTP timeout is set below
 the app route's 60-second execution limit and above the provider request's
 45-second timeout.
 
+## Provider endpoint security
+
+At send time, the server-side runner independently validates the decrypted
+provider URL. It requires HTTPS, rejects URL credentials/fragments and
+unapproved query parameters, resolves all DNS A/AAAA records, and refuses the
+endpoint if any answer is not globally routable. The validated addresses are
+pinned into the outbound connection so a later DNS change cannot redirect the
+request to a private or link-local address. Redirects are rejected, DNS lookup
+has a 5-second timeout, and provider responses are capped at 4 MiB.
+
+The one supported query parameter is `key`, used by Float's native Gemini
+request format. Provider API keys are redacted from task failure messages.
+Custom model gateways must therefore use a public HTTPS hostname and cannot
+depend on redirects or private-network DNS targets.
+
 ## Verify
 
 Inspect the schedule:
