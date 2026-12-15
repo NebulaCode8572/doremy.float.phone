@@ -241,6 +241,7 @@ select extensions.is(
   1,
   'claim increments attempts'
 );
+-- 19-24. Reclaimed leases rotate fencing tokens and reject stale worker mutations.
 update amsg2_test_fixture set first_claim_token = (
   select claim_token from public.amsg2_tasks where id = (select task_id from amsg2_test_fixture)
 );
