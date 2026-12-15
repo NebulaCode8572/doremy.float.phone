@@ -32,3 +32,11 @@ export function isAmsg2ContextSyncReady(sessionId: string): boolean {
   const current = currentSyncBySession.get(sessionId);
   return Boolean(current && readySyncBySession.get(sessionId) === current);
 }
+
+const lastContextBuiltAtBySession = new Map<string, number>();
+
+export function nextAmsg2ContextBuiltAt(sessionId: string): number {
+  const next = Math.max(Date.now(), (lastContextBuiltAtBySession.get(sessionId) ?? 0) + 1);
+  lastContextBuiltAtBySession.set(sessionId, next);
+  return next;
+}
