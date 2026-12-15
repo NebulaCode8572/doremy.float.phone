@@ -402,7 +402,7 @@ select extensions.is(
   ), 0, 'another account cannot acknowledge this outbox row'
 );
 
--- 35-36. Transient runner failures back off instead of retrying on every cron tick.
+-- 32-34. Transient runner failures back off instead of retrying on every cron tick.
 update amsg2_test_fixture set task_id = 'retry-' || gen_random_uuid()::text;
 select public.amsg2_create_task(
   (select task_id from amsg2_test_fixture),
@@ -435,7 +435,7 @@ select extensions.ok(
   'first retry is delayed by exponential backoff rather than immediately due'
 );
 
--- 38-41. A user reply cancels this session's AMSG2 work.
+-- 35-38. A user reply cancels this session's AMSG2 work.
 select public.amsg2_set_active_engine((select user_id from amsg2_test_fixture), 'amsg2');
 update public.amsg2_fire_packs
 set last_user_message_at = now() - interval '2 hours'
