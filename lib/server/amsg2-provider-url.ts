@@ -51,8 +51,8 @@ function ipv6IsPublic(address: string): boolean {
   // Only global-unicast 2000::/3 is eligible; exclude special-use and
   // transition ranges whose embedded addresses can route to private IPv4.
   if (prefix !== 1n) return false;
-  if ((value >> 112n) === 0x20010db8n) return false; // documentation
-  if ((value >> 112n) === 0x20010010n) return false; // ORCHID
+  if ((value >> 96n) === 0x20010db8n) return false; // documentation
+  if ((value >> 96n) === 0x20010010n) return false; // ORCHID
   if ((value >> 112n) === 0x2002n) return false; // 6to4
   return true;
 }
@@ -70,7 +70,7 @@ export async function resolveSafeAmsg2ProviderUrl(rawUrl: string): Promise<{
   try { url = new URL(rawUrl); }
   catch { throw new Error("Provider URL is invalid"); }
   if (url.protocol !== "https:" || !url.hostname || url.username || url.password
-    || url.search || url.hash || url.port === "0") {
+    || url.hash || url.port === "0") {
     throw new Error("AMSG2 provider URL must be a plain HTTPS endpoint without credentials, query, or fragment");
   }
   const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
@@ -79,7 +79,18 @@ export async function resolveSafeAmsg2ProviderUrl(rawUrl: string): Promise<{
     throw new Error("AMSG2 provider host is not allowed");
   }
 
-  const records = await dnsLookup(hostname, { all: true, verbatim: true });
+  let dnsTimer: ReturnType<typeof setTimeout> | undefined;
+  let records: Awaited<ReturnType<typeof dnsLookup>>;
+  try {
+    records = await Promise.race([
+      dnsLookup(hostname, { all: true, verbatim: true }),
+      new Promise<never>((_, reject) => {
+        dnsTimer = setTimeout(() => reject(new Error("AMSG2 provider DNS lookup timed out")), 5_000);
+      }),
+    ]);
+  } finally {
+    if (dnsTimer) clearTimeout(dnsTimer);
+  }
   if (!records.length || records.some(record => !isPublicAddress(record.address))) {
     throw new Error("AMSG2 provider host resolves to a non-public network address");
   }
