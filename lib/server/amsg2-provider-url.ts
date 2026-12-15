@@ -71,7 +71,14 @@ export async function resolveSafeAmsg2ProviderUrl(rawUrl: string): Promise<{
   catch { throw new Error("Provider URL is invalid"); }
   if (url.protocol !== "https:" || !url.hostname || url.username || url.password
     || url.hash || url.port === "0") {
-    throw new Error("AMSG2 provider URL must be a plain HTTPS endpoint without credentials, query, or fragment");
+    throw new Error("AMSG2 provider URL must be a plain HTTPS endpoint without credentials or fragment");
+  }
+  const queryEntries = [...url.searchParams.entries()];
+  // Google Gemini's native endpoint carries its API key in ?key=... .
+  // No other query parameters are accepted from a stored provider profile.
+  if (queryEntries.length > 0 && !(queryEntries.length === 1
+    && queryEntries[0][0] === "key" && queryEntries[0][1])) {
+    throw new Error("AMSG2 provider URL contains unsupported query parameters");
   }
   const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
   if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost")
