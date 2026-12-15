@@ -24,7 +24,7 @@ insert into amsg2_test_fixture (user_id, session_id, character_id, task_id, cont
   clock_timestamp()
 );
 
-select extensions.plan(45);
+select extensions.plan(47);
 
 -- 1. All private AMSG2 tables must have RLS enabled.
 select extensions.ok((
@@ -124,15 +124,30 @@ select extensions.is(
   'newer Fire Pack write increments revision'
 );
 
--- 9. The provider profile is stored separately and requires an encrypted envelope.
+-- 9-11. Provider profile writes share Fire Pack identity and timestamp fencing.
 select extensions.ok(public.amsg2_put_provider_profile(
   (select user_id from amsg2_test_fixture),
   (select session_id from amsg2_test_fixture),
   (select character_id from amsg2_test_fixture),
-  '{"v":"1","iv":"iv","tag":"tag","ct":"ciphertext"}'::jsonb
-), 'provider profile accepts a valid encrypted envelope');
+  '{"v":"1","iv":"iv","tag":"tag","ct":"new-profile"}'::jsonb,
+  (select context_at from amsg2_test_fixture) + interval '2 seconds'
+), 'provider profile accepts a current encrypted envelope matching the Fire Pack');
+select extensions.ok(public.amsg2_put_provider_profile(
+  (select user_id from amsg2_test_fixture),
+  (select session_id from amsg2_test_fixture),
+  (select character_id from amsg2_test_fixture),
+  '{"v":"1","iv":"iv2","tag":"tag2","ct":"stale-profile"}'::jsonb,
+  (select context_at from amsg2_test_fixture) + interval '1 second'
+), 'older provider profile write is safely ignored');
+select extensions.is(
+  (select provider_profile->>'ct' from public.amsg2_provider_profiles
+   where user_id = (select user_id from amsg2_test_fixture)
+     and session_id = (select session_id from amsg2_test_fixture)),
+  'new-profile'::text,
+  'stale provider profile cannot replace the latest API configuration'
+);
 
--- 10. A recently updated row with an old context timestamp is still stale.
+-- 12. A recently updated row with an old context timestamp is still stale.
 update public.amsg2_fire_packs
 set context_built_at = now() - interval '16 minutes', updated_at = now()
 where user_id = (select user_id from amsg2_test_fixture)
@@ -157,7 +172,7 @@ set context_built_at = now(), updated_at = now(),
 where user_id = (select user_id from amsg2_test_fixture)
   and session_id = (select session_id from amsg2_test_fixture);
 
--- 11. A valid task can be created from a current Fire Pack and provider profile.
+-- 13. A valid task can be created from a current Fire Pack and provider profile.
 select extensions.is(
   (select (public.amsg2_create_task(
     (select task_id from amsg2_test_fixture),
@@ -170,7 +185,7 @@ select extensions.is(
   'valid AMSG2 task is created'
 );
 
--- 12-13. Task creation cannot borrow another session's Fire Pack or change its character.
+-- 14-15. Task creation cannot borrow another session's Fire Pack or change its character.
 select extensions.throws_ok(
   format(
     'select public.amsg2_create_task(%L, %L, %L, %L, now() + interval ''2 minutes'')',
@@ -196,7 +211,7 @@ select extensions.throws_ok(
   'task creation rejects a character that does not own the current Fire Pack'
 );
 
--- 14. A second task inside the account-wide 60-minute window is rejected.
+-- 42. A second task inside the account-wide 60-minute window is rejected.
 select extensions.throws_ok(
   format(
     'select public.amsg2_create_task(%L, %L, %L, %L, now() + interval ''30 minutes'')',
@@ -215,7 +230,7 @@ update public.amsg2_tasks
 set fire_at = now() - interval '1 minute'
 where id = (select task_id from amsg2_test_fixture);
 
--- 15-16. Claim is atomic and increments attempts exactly once.
+-- 17-18. Claim is atomic and increments attempts exactly once.
 select extensions.is(
   (select count(*)::integer from public.amsg2_claim_due_tasks(1)),
   1,
@@ -260,7 +275,7 @@ select extensions.is(
   'stale worker cannot skip a reclaimed task'
 );
 
--- 17. The current claim passes the final gate.
+-- 43. The current claim passes the final gate.
 select extensions.is(
   public.amsg2_authorize_fire_task((select task_id from amsg2_test_fixture), (select second_claim_token from amsg2_test_fixture)),
   'allowed'::text,
@@ -402,7 +417,7 @@ select extensions.is(
   ), 0, 'another account cannot acknowledge this outbox row'
 );
 
--- 32-34. Transient runner failures back off instead of retrying on every cron tick.
+-- 34-36. Transient runner failures back off instead of retrying on every cron tick.
 update amsg2_test_fixture set task_id = 'retry-' || gen_random_uuid()::text;
 select public.amsg2_create_task(
   (select task_id from amsg2_test_fixture),
@@ -435,7 +450,7 @@ select extensions.ok(
   'first retry is delayed by exponential backoff rather than immediately due'
 );
 
--- 35-38. A user reply cancels this session's AMSG2 work.
+-- 37-40. A user reply cancels this session's AMSG2 work.
 select public.amsg2_set_active_engine((select user_id from amsg2_test_fixture), 'amsg2');
 update public.amsg2_fire_packs
 set last_user_message_at = now() - interval '2 hours'
