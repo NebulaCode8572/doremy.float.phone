@@ -81,13 +81,13 @@ export async function resolveSafeAmsg2ProviderUrl(rawUrl: string): Promise<{
     throw new Error("AMSG2 provider URL contains unsupported query parameters");
   }
   const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
-  if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost")
+  if (!hostname || hostname.startsWith("[") || hostname === "localhost" || hostname.endsWith(".localhost")
     || hostname.endsWith(".local") || hostname.endsWith(".internal") || isIP(hostname)) {
     throw new Error("AMSG2 provider host is not allowed");
   }
 
   let dnsTimer: ReturnType<typeof setTimeout> | undefined;
-  let records: Awaited<ReturnType<typeof dnsLookup>>;
+  let records: PinnedAddress[];
   try {
     records = await Promise.race([
       dnsLookup(hostname, { all: true, verbatim: true }),
