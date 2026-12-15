@@ -2790,8 +2790,11 @@ async function generateChatCompletionCore(
             sessionId: session.id,
             characterId: character.id,
         };
-        const { setAmsg2ContextSyncReady } = await import("./amsg2-sync-state");
-        setAmsg2ContextSyncReady(session.id, false);
+        const {
+            beginAmsg2ContextSync,
+            finishAmsg2ContextSync,
+        } = await import("./amsg2-sync-state");
+        const syncGeneration = beginAmsg2ContextSync(session.id);
         const syncResults = await Promise.allSettled([
             syncAmsg2ProviderProfile({
                 ...sharedSync,
@@ -2809,7 +2812,7 @@ async function generateChatCompletionCore(
             ...(lastUserMessage ? [notifyAmsg2UserActivity(session.id)] : []),
         ]);
         const syncReady = syncResults.every(result => result.status === "fulfilled");
-        setAmsg2ContextSyncReady(session.id, syncReady);
+        finishAmsg2ContextSync(session.id, syncGeneration, syncReady);
         if (!syncReady) {
             for (const result of syncResults) {
                 if (result.status === "rejected") {
