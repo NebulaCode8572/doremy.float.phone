@@ -2797,13 +2797,9 @@ async function generateChatCompletionCore(
         } = await import("./amsg2-sync-state");
         const syncGeneration = beginAmsg2ContextSync(session.id);
         const contextBuiltAt = nextAmsg2ContextBuiltAt(session.id);
-        const syncResults = await Promise.allSettled([
-            syncAmsg2ProviderProfile({
-                ...sharedSync,
-                apiConfig: config,
-                preset,
-                builtAt: contextBuiltAt,
-            }),
+        // Persist the Fire Pack first: the provider-profile RPC verifies that its
+        // character matches the current Fire Pack. Activity recording can run beside it.
+        const firePackAndActivityResults = await Promise.allSettled([
             syncAmsg2FirePack({
                 ...sharedSync,
                 characterName: character.name,
@@ -2815,6 +2811,18 @@ async function generateChatCompletionCore(
             }),
             ...(lastUserMessage ? [notifyAmsg2UserActivity(session.id)] : []),
         ]);
+        const providerProfileResults = firePackAndActivityResults[0]?.status === "fulfilled"
+            ? await Promise.allSettled([syncAmsg2ProviderProfile({
+                ...sharedSync,
+                apiConfig: config,
+                preset,
+                builtAt: contextBuiltAt,
+            })])
+            : [{
+                status: "rejected" as const,
+                reason: new Error("Provider profile sync skipped because Fire Pack sync failed."),
+            }];
+        const syncResults = [...firePackAndActivityResults, ...providerProfileResults];
         const syncReady = syncResults.every(result => result.status === "fulfilled");
         finishAmsg2ContextSync(session.id, syncGeneration, syncReady);
         if (!syncReady) {
