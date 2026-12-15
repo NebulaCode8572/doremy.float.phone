@@ -2793,13 +2793,16 @@ async function generateChatCompletionCore(
         const {
             beginAmsg2ContextSync,
             finishAmsg2ContextSync,
+            nextAmsg2ContextBuiltAt,
         } = await import("./amsg2-sync-state");
         const syncGeneration = beginAmsg2ContextSync(session.id);
+        const contextBuiltAt = nextAmsg2ContextBuiltAt(session.id);
         const syncResults = await Promise.allSettled([
             syncAmsg2ProviderProfile({
                 ...sharedSync,
                 apiConfig: config,
                 preset,
+                builtAt: contextBuiltAt,
             }),
             syncAmsg2FirePack({
                 ...sharedSync,
@@ -2808,6 +2811,7 @@ async function generateChatCompletionCore(
                 timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
                 messages: llmMessages,
                 lastUserMessageAt: Number.isFinite(lastUserMessageAt) ? lastUserMessageAt : null,
+                builtAt: contextBuiltAt,
             }),
             ...(lastUserMessage ? [notifyAmsg2UserActivity(session.id)] : []),
         ]);
