@@ -9,6 +9,7 @@ export async function syncAmsg2ProviderProfile(input: {
   characterId: string;
   apiConfig: ApiConfig;
   preset: PresetConfig | null;
+  builtAt: number;
 }): Promise<boolean> {
   const preset = input.preset;
   const response = await fetch("/api/amsg2/provider-profile", {
@@ -18,6 +19,7 @@ export async function syncAmsg2ProviderProfile(input: {
     body: JSON.stringify({
       sessionId: input.sessionId,
       characterId: input.characterId,
+      builtAt: input.builtAt,
       apiConfig: input.apiConfig,
       preset: preset ? {
         temperature: preset.temperature,
