@@ -77,9 +77,12 @@ export async function PUT(request: Request) {
     const body = parsed.value;
     const sessionId = cleanAccountText(body.sessionId, 180);
     const characterId = cleanAccountText(body.characterId, 180);
+    const builtAt = Number(body.builtAt);
     const apiConfig = cleanApiConfig(body.apiConfig);
     const preset = cleanPreset(body.preset);
-    if (!sessionId || !characterId || !apiConfig || !preset) {
+    if (!sessionId || !characterId || !Number.isFinite(builtAt)
+      || builtAt < Date.now() - 15 * 60_000 || builtAt > Date.now() + 5 * 60_000
+      || !apiConfig || !preset) {
       return NextResponse.json({ ok: false, error: "当前角色绑定的 API 或生成预设无效。" }, { status: 400 });
     }
 
@@ -103,6 +106,7 @@ export async function PUT(request: Request) {
         p_session_id: sessionId,
         p_character_id: characterId,
         p_provider_profile: encryptedProfile,
+        p_context_built_at: new Date(builtAt).toISOString(),
       }),
     });
     if (!stored.ok) {
