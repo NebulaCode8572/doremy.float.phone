@@ -16,7 +16,8 @@
     "weixin:build-dist": "node scripts/build-weixin-assistant-dist.mjs",
     "push:build-dist": "node scripts/build-personal-push-dist.mjs",
     "build:glass-icons": "node scripts/build-glass-icons.mjs",
-    "test:memo": "node scripts/test-memo-archive-contract.mjs"
+    "test:memo": "node scripts/test-memo-archive-contract.mjs",
+    "test:amsg2-security": "node scripts/test-amsg2-provider-url-contract.mjs"
   },
   "dependencies": {
     "@gltf-transform/functions": "^4.4.1",
