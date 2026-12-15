@@ -41,9 +41,13 @@ create table if not exists public.amsg2_provider_profiles (
   session_id text not null,
   character_id text not null,
   provider_profile jsonb not null,
+  context_built_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   primary key (user_id, session_id)
 );
+alter table public.amsg2_provider_profiles
+  add column if not exists context_built_at timestamptz not null default now();
+
 
 create table if not exists public.amsg2_tasks (
   id text primary key,
@@ -677,11 +681,13 @@ grant execute on function public.amsg2_get_self_log(text,text,integer) to servic
 
 -- Store the encrypted provider profile independently from Fire Pack content.
 -- The authenticated Next route supplies the account ID; no browser can write directly.
+drop function if exists public.amsg2_put_provider_profile(text,text,text,jsonb);
 create or replace function public.amsg2_put_provider_profile(
   p_user_id text,
   p_session_id text,
   p_character_id text,
-  p_provider_profile jsonb
+  p_provider_profile jsonb,
+  p_context_built_at timestamptz
 ) returns boolean
 language plpgsql
 security definer
@@ -689,11 +695,18 @@ set search_path = ''
 as $$
 declare
   v_settings public.amsg2_user_settings;
+  v_fire_character text;
 begin
   select * into v_settings from public.amsg2_user_settings
     where user_id = p_user_id for update;
   if not found or v_settings.active_engine <> 'amsg2' then
     raise exception 'AMSG2 is not the active proactive engine';
+  end if;
+
+  if p_context_built_at is null
+     or p_context_built_at < now() - interval '15 minutes'
+     or p_context_built_at > now() + interval '5 minutes' then
+    raise exception 'Invalid AMSG2 provider profile context timestamp';
   end if;
 
   if coalesce(p_provider_profile->>'v', '') <> '1'
@@ -703,18 +716,30 @@ begin
     raise exception 'Invalid encrypted AMSG2 provider profile envelope';
   end if;
 
+  select character_id into v_fire_character
+  from public.amsg2_fire_packs
+  where user_id = p_user_id and session_id = p_session_id;
+  if not found or v_fire_character <> p_character_id then
+    raise exception 'Provider profile must match the current Fire Pack character';
+  end if;
+
   insert into public.amsg2_provider_profiles (
-    user_id, session_id, character_id, provider_profile, updated_at
+    user_id, session_id, character_id, provider_profile, context_built_at, updated_at
   ) values (
-    p_user_id, p_session_id, p_character_id, p_provider_profile, now()
+    p_user_id, p_session_id, p_character_id, p_provider_profile, p_context_built_at, now()
   )
   on conflict (user_id, session_id) do update
     set character_id = excluded.character_id,
         provider_profile = excluded.provider_profile,
-        updated_at = now();
+        context_built_at = excluded.context_built_at,
+        updated_at = now()
+    where public.amsg2_provider_profiles.context_built_at < excluded.context_built_at;
   return true;
 end;
 $$;
+
+revoke all on function public.amsg2_put_provider_profile(text,text,text,jsonb,timestamptz) from public, anon, authenticated;
+grant execute on function public.amsg2_put_provider_profile(text,text,text,jsonb,timestamptz) to service_role;
 
 revoke all on function public.amsg2_put_provider_profile(text,text,text,jsonb) from public, anon, authenticated;
 grant execute on function public.amsg2_put_provider_profile(text,text,text,jsonb) to service_role;
