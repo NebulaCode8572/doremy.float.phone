@@ -21,7 +21,7 @@ function readKeywordMap(): KeywordMap {
 }
 
 function normalizeKeywords(value: string | string[]): string[] {
-    const values = Array.isArray(value) ? value : value.split(/[，,、;；\\s]+/);
+    const values = Array.isArray(value) ? value : value.split(/[，,、;；\s]+/);
     const seen = new Set<string>();
     const result: string[] = [];
     for (const raw of values) {
