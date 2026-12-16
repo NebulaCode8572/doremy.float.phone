@@ -1,7 +1,9 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { loadStickerPacksForCharacters, resolvePackStickerMap, type StickerPack } from "@/lib/custom-sticker-storage";
+import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
+import { loadStickerPacksForCharacters, resolvePackStickerMap, type StickerPack, type StickerItem } from "@/lib/custom-sticker-storage";
+import { getStickerKeywords, setStickerKeywords } from "@/lib/sticker-keyword-storage";
 import { BUILTIN_SCREEN_EFFECTS, loadBuiltinScreenEffectSettings } from "@/lib/chat-screen-effects";
 
 // ── Emoji categories ─────────────────────────────
@@ -139,6 +141,20 @@ export function StickerPanel({ onSend, characterId, characterIds }: StickerPanel
     const [stickerPacks, setStickerPacks] = useState<StickerPack[]>([]);
     const [activePackId, setActivePackId] = useState<string | null>(null);
     const [packUrlMap, setPackUrlMap] = useState<Record<string, string>>({});
+    const [editingSticker, setEditingSticker] = useState<StickerItem | null>(null);
+    const [keywordDraft, setKeywordDraft] = useState("");
+    const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const longPressTriggered = useRef(false);
+
+    const clearLongPressTimer = () => {
+        if (longPressTimer.current) clearTimeout(longPressTimer.current);
+        longPressTimer.current = null;
+    };
+    const startKeywordEdit = (sticker: StickerItem) => {
+        longPressTriggered.current = true;
+        setEditingSticker(sticker);
+        setKeywordDraft(getStickerKeywords(sticker.id).join("，"));
+    };
 
     useEffect(() => {
         const ids = characterIds && characterIds.length > 0 ? characterIds : characterId ? [characterId] : [];
@@ -194,9 +210,30 @@ export function StickerPanel({ onSend, characterId, characterIds }: StickerPanel
                     return (
                         <button
                             key={`${activePack.id}:${sticker.id}`}
-                            onClick={() => onSend(sticker.name, url)}
-                            title={sticker.name}
-                            className="border-none bg-transparent cursor-pointer p-1 rounded-lg flex flex-col items-center justify-start gap-0.5 min-h-[62px] min-w-0 overflow-hidden"
+                            onPointerDown={() => {
+                                longPressTriggered.current = false;
+                                clearLongPressTimer();
+                                longPressTimer.current = setTimeout(() => startKeywordEdit(sticker), 550);
+                            }}
+                            onPointerUp={clearLongPressTimer}
+                            onPointerLeave={clearLongPressTimer}
+                            onPointerCancel={clearLongPressTimer}
+                            onContextMenu={(event) => {
+                                event.preventDefault();
+                                clearLongPressTimer();
+                                startKeywordEdit(sticker);
+                            }}
+                            onClick={(event) => {
+                                if (longPressTriggered.current) {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    longPressTriggered.current = false;
+                                    return;
+                                }
+                                onSend(sticker.name, url);
+                            }}
+                            title={`${sticker.name}（长按编辑关键词）`}
+                            className="border-none bg-transparent cursor-pointer p-1 rounded-lg flex flex-col items-center justify-start gap-0.5 min-h-[62px] min-w-0 overflow-hidden touch-pan-y"
                         >
                             <div className="w-9 h-9 flex items-center justify-center shrink-0">
                                 {url ? (
@@ -212,6 +249,25 @@ export function StickerPanel({ onSend, characterId, characterIds }: StickerPanel
                     );
                 })}
             </div>
+            {editingSticker && createPortal(
+                <div className="modal-overlay" data-ui="modal" onClick={() => setEditingSticker(null)}>
+                    <div className="modal-dialog" onClick={(event) => event.stopPropagation()}>
+                        <div className="modal-header"><h3 className="modal-title">编辑表情包关键词</h3></div>
+                        <div className="modal-body">
+                            <div className="flex flex-col gap-2 w-full">
+                                <div className="ts-12 text-[var(--c-text)] opacity-70">{editingSticker.name}</div>
+                                <textarea className="ui-input min-h-[96px] resize-y" value={keywordDraft} onChange={(event) => setKeywordDraft(event.target.value)} placeholder="输入关键词，用逗号或空格分隔，例如：哥哥，撒娇，想你" rows={3} autoFocus />
+                                <div className="ts-11 text-[var(--c-text)] opacity-55">一个表情可以添加多个关键词；保存后，在聊天输入关键词就能找到它。</div>
+                            </div>
+                        </div>
+                        <div className="modal-footer">
+                            <button className="ui-btn ui-btn-ghost" onClick={() => setEditingSticker(null)}>取消</button>
+                            <button className="ui-btn ui-btn-primary" onClick={() => { setStickerKeywords(editingSticker.id, keywordDraft); setEditingSticker(null); }}>保存</button>
+                        </div>
+                    </div>
+                </div>,
+                document.querySelector(".phone-shell") ?? document.body
+            )}
         </div>
     );
 }
