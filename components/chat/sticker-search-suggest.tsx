@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { STICKER_PACKS } from "@/lib/sticker-data";
 import { loadStickerPacksForCharacters, resolvePackStickerMap } from "@/lib/custom-sticker-storage";
+import { getStickerKeywords } from "@/lib/sticker-keyword-storage";
 
 export type StickerSearchItem = {
   key: string;
@@ -15,6 +16,9 @@ export type StickerSearchItem = {
   url?: string;
   /** 内置表情的 emoji 兜底显示 */
   emoji?: string;
+  /** 自定义表情的稳定 ID 与人工关键词 */
+  stickerId?: string;
+  keywords?: string[];
 };
 
 type StickerSearchSuggestProps = {
@@ -58,7 +62,7 @@ export function StickerSearchSuggest({ query, characterIds, onSend, onClose }: S
       const items: StickerSearchItem[] = [];
       for (const pack of packs) {
         for (const sticker of pack.stickers) {
-          items.push({ key: `custom:${pack.id}:${sticker.id}`, name: sticker.name, url: urlByName[sticker.name] });
+          items.push({ key: `custom:${pack.id}:${sticker.id}`, name: sticker.name, url: urlByName[sticker.name], stickerId: sticker.id, keywords: getStickerKeywords(sticker.id) });
         }
       }
       setCustomItems(items);
@@ -83,15 +87,15 @@ export function StickerSearchSuggest({ query, characterIds, onSend, onClose }: S
   const results = useMemo(() => {
     const q = debouncedQuery.toLowerCase();
     if (!q) return [];
-    const rank = (name: string): number => {
-      const n = name.toLowerCase();
-      if (n === q) return 0;
-      if (n.startsWith(q)) return 1;
-      if (n.includes(q)) return 2;
+    const rank = (item: StickerSearchItem): number => {
+      const terms = [item.name, ...(item.keywords ?? [])].map((value) => value.toLowerCase().trim()).filter(Boolean);
+      if (terms.some((term) => term === q)) return 0;
+      if (terms.some((term) => term.startsWith(q))) return 1;
+      if (terms.some((term) => term.includes(q))) return 2;
       return -1;
     };
     const scored = [...customItems, ...builtinItems]
-      .map((item) => ({ item, rank: rank(item.name) }))
+      .map((item) => ({ item, rank: rank(item) }))
       .filter((entry) => entry.rank >= 0)
       .sort((a, b) => a.rank - b.rank || a.item.name.length - b.item.name.length);
     const seen = new Set<string>();
