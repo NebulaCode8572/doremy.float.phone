@@ -1,5 +1,6 @@
 import { kvGet, kvSet, registerKvMigration } from "@/lib/kv-db";
 
+export const STICKER_KEYWORDS_UPDATED_EVENT = "float:sticker-keywords-updated";
 const KEYWORDS_KEY = "ai_phone_sticker_keywords_v1";
 registerKvMigration(KEYWORDS_KEY);
 
@@ -45,6 +46,7 @@ export function setStickerKeywords(stickerId: string, value: string | string[]):
     if (keywords.length) map[stickerId] = keywords;
     else delete map[stickerId];
     kvSet(KEYWORDS_KEY, JSON.stringify(map));
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(STICKER_KEYWORDS_UPDATED_EVENT));
 }
 
 export function deleteStickerKeywords(stickerId: string): void {
@@ -52,4 +54,5 @@ export function deleteStickerKeywords(stickerId: string): void {
     if (!(stickerId in map)) return;
     delete map[stickerId];
     kvSet(KEYWORDS_KEY, JSON.stringify(map));
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(STICKER_KEYWORDS_UPDATED_EVENT));
 }
