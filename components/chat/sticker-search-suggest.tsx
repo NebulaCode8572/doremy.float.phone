@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { STICKER_PACKS } from "@/lib/sticker-data";
 import { loadStickerPacksForCharacters, resolvePackStickerMap } from "@/lib/custom-sticker-storage";
-import { getStickerKeywords } from "@/lib/sticker-keyword-storage";
+import { getStickerKeywords, STICKER_KEYWORDS_UPDATED_EVENT } from "@/lib/sticker-keyword-storage";
 
 export type StickerSearchItem = {
   key: string;
@@ -73,6 +73,13 @@ export function StickerSearchSuggest({ query, characterIds, onSend, onClose }: S
       if (loadSeqRef.current === seq) setCustomItems([]);
     };
   }, [characterIds]);
+
+  // 关键词编辑器保存后即时刷新索引，无需重开聊天。
+  useEffect(() => {
+    const refreshKeywords = () => setCustomItems((items) => items.map((item) => item.stickerId ? { ...item, keywords: getStickerKeywords(item.stickerId) } : item));
+    window.addEventListener(STICKER_KEYWORDS_UPDATED_EVENT, refreshKeywords);
+    return () => window.removeEventListener(STICKER_KEYWORDS_UPDATED_EVENT, refreshKeywords);
+  }, []);
 
   // ── 内置表情包（emoji 兜底） ──
   const builtinItems = useMemo<StickerSearchItem[]>(
