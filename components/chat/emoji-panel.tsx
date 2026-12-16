@@ -150,6 +150,8 @@ export function StickerPanel({ onSend, characterId, characterIds }: StickerPanel
         if (longPressTimer.current) clearTimeout(longPressTimer.current);
         longPressTimer.current = null;
     };
+    useEffect(() => () => { if (longPressTimer.current) clearTimeout(longPressTimer.current); }, []);
+
     const startKeywordEdit = (sticker: StickerItem) => {
         longPressTriggered.current = true;
         setEditingSticker(sticker);
@@ -250,7 +252,7 @@ export function StickerPanel({ onSend, characterId, characterIds }: StickerPanel
                 })}
             </div>
             {editingSticker && createPortal(
-                <div className="modal-overlay" data-ui="modal" onClick={() => setEditingSticker(null)}>
+                <div className="modal-overlay" data-ui="modal" onClick={() => { setEditingSticker(null); longPressTriggered.current = false; }}>
                     <div className="modal-dialog" onClick={(event) => event.stopPropagation()}>
                         <div className="modal-header"><h3 className="modal-title">编辑表情包关键词</h3></div>
                         <div className="modal-body">
@@ -262,7 +264,7 @@ export function StickerPanel({ onSend, characterId, characterIds }: StickerPanel
                         </div>
                         <div className="modal-footer">
                             <button className="ui-btn ui-btn-ghost" onClick={() => setEditingSticker(null)}>取消</button>
-                            <button className="ui-btn ui-btn-primary" onClick={() => { setStickerKeywords(editingSticker.id, keywordDraft); setEditingSticker(null); }}>保存</button>
+                            <button className="ui-btn ui-btn-primary" onClick={() => { setStickerKeywords(editingSticker.id, keywordDraft); setEditingSticker(null); longPressTriggered.current = false; }}>保存</button>
                         </div>
                     </div>
                 </div>,
