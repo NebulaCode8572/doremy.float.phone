@@ -12,6 +12,7 @@ import {
     checkAnimatedAssetSize,
 } from "./theme-storage";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
+import { deleteStickerKeywords } from "./sticker-keyword-storage";
 
 const PACKS_KEY = "ai_phone_sticker_packs_v1";
 const ASSIGN_KEY = "ai_phone_sticker_assign_v1";
@@ -111,6 +112,7 @@ export async function deleteStickerPack(packId: string): Promise<void> {
     // Remove all sticker assets
     for (const s of removed.stickers) {
         await deleteThemeAsset(s.assetId);
+        deleteStickerKeywords(s.id);
     }
     // Remove assignments
     const assignments = readAssignments();
@@ -233,6 +235,7 @@ export async function removeStickerFromPack(packId: string, stickerId: string): 
     const [removed] = pack.stickers.splice(idx, 1);
     writePacks(packs);
     if (removed.assetId) await deleteThemeAsset(removed.assetId);
+    deleteStickerKeywords(removed.id);
 }
 
 // ── Pack ↔ Character assignments ──
