@@ -1305,6 +1305,19 @@ export async function sendLLMToolStreamRequest(
     let rawResponse = "";
     let content = "";
     let reasoning = "";
+    const streamStartedAt = performance.now();
+    let readChunks = 0;
+    let bodyBytes = 0;
+    let sseEvents = 0;
+    let parsedPayloads = 0;
+    let textDeltas = 0;
+    let toolDeltas = 0;
+    let callbackDeltas = 0;
+    let callbackChars = 0;
+    let firstByteMs: number | null = null;
+    let firstEventMs: number | null = null;
+    let firstTextMs: number | null = null;
+    let firstCallbackMs: number | null = null;
     const contentStripper = createStreamingTimestampStripper();
     const toolDrafts = new Map<number, StreamToolCallDraft>();
     const firedToolCallStarts = new Set<number>();
@@ -1326,20 +1339,27 @@ export async function sendLLMToolStreamRequest(
         const sseParser = createSseJsonParser();
         const handleParsedDelta = async (data: unknown) => {
             {
+                    parsedPayloads += 1;
                     const delta = parseProviderStreamDelta(request.providerKind, data);
                     if (delta.reasoning) {
                         reasoning += delta.reasoning;
                         await callbacks?.onReasoningDelta?.(delta.reasoning);
                     }
                     if (delta.content) {
+                        textDeltas += 1;
+                        if (firstTextMs === null) firstTextMs = Math.round(performance.now() - streamStartedAt);
                         const cleanDelta = contentStripper.push(delta.content);
                         if (cleanDelta) {
                             content += cleanDelta;
+                            callbackDeltas += 1;
+                            callbackChars += cleanDelta.length;
+                            if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
                             emitChatPluginEvent("llm.streamChunk", { chunk: cleanDelta, sessionId: options?.debugSessionId, purpose: pluginPurpose });
                             await callbacks?.onDelta?.(cleanDelta);
                         }
                     }
                     for (const toolDelta of delta.toolCallDeltas || []) {
+                        toolDeltas += 1;
                         mergeToolCallDelta(toolDrafts, toolDelta);
                         if (!firedToolCallStarts.has(toolDelta.index)) {
                             const draft = toolDrafts.get(toolDelta.index);
@@ -1362,10 +1382,15 @@ export async function sendLLMToolStreamRequest(
         while (true) {
             const { value, done } = await reader.read();
             if (done) break;
+            readChunks += 1;
+            bodyBytes += value?.byteLength ?? 0;
+            if (firstByteMs === null) firstByteMs = Math.round(performance.now() - streamStartedAt);
             buffer += decoder.decode(value, { stream: true });
             const parsed = parseSseEvents(buffer);
             buffer = parsed.rest;
             for (const event of parsed.events) {
+                sseEvents += 1;
+                if (firstEventMs === null) firstEventMs = Math.round(performance.now() - streamStartedAt);
                 if (rawResponse.length < 65_536) rawResponse += `${event}\n`;
                 for (const data of sseParser.pushEvent(event)) {
                     await handleParsedDelta(data);
@@ -1382,9 +1407,13 @@ export async function sendLLMToolStreamRequest(
         for (const data of sseParser.flush()) {
             await handleParsedDelta(data);
         }
+        const heldTailChars = contentStripper.pendingLength();
         const finalContent = contentStripper.flush();
         if (finalContent) {
             content += finalContent;
+            callbackDeltas += 1;
+            callbackChars += finalContent.length;
+            if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
             await callbacks?.onDelta?.(finalContent);
         }
         content = await applyChatPluginLlmResponse(content, pluginPurpose, options?.debugSessionId);
@@ -1394,7 +1423,24 @@ export async function sendLLMToolStreamRequest(
             content: typeof m.content === "string" ? m.content : "[vision: 含图片的多模态消息]",
         }));
         const { calls: toolCalls, truncatedNames } = finalizeStreamToolCalls(toolDrafts);
-        const logEntryRaw = JSON.stringify({ content, reasoning, toolCalls, raw: rawResponse });
+        const diagnostics = {
+            durationMs: Math.round(performance.now() - streamStartedAt),
+            firstByteMs,
+            firstEventMs,
+            firstTextMs,
+            firstCallbackMs,
+            readChunks,
+            bodyBytes,
+            sseEvents,
+            parsedPayloads,
+            textDeltas,
+            toolDeltas,
+            callbackDeltas,
+            callbackChars,
+            heldTailChars,
+            contentType: response.headers.get("content-type") || "unknown",
+        };
+        const logEntryRaw = JSON.stringify({ content, reasoning, toolCalls, diagnostics, raw: rawResponse });
         pushApiLog({
             characterName: meta?.characterName,
             ...apiLogChannelFor(options),
