@@ -798,6 +798,9 @@ function createStreamingTimestampStripper() {
             pending = pending.slice(emitEnd);
             return stripHallucinatedTimestamps(emit);
         },
+        pendingLength(): number {
+            return pending.length;
+        },
         flush(): string {
             const emit = stripHallucinatedTimestamps(pending);
             pending = "";
@@ -828,13 +831,46 @@ async function readSseStream(
     providerKind: ChatCompletionStreamResult["providerKind"],
     callbacks?: ChatCompletionStreamCallbacks,
     stripTimestamps = true,
-): Promise<{ content: string; rawResponse: string }> {
+): Promise<{
+    content: string;
+    rawResponse: string;
+    diagnostics: {
+        durationMs: number;
+        firstByteMs: number | null;
+        firstEventMs: number | null;
+        firstTextMs: number | null;
+        firstCallbackMs: number | null;
+        readChunks: number;
+        bodyBytes: number;
+        sseEvents: number;
+        parsedPayloads: number;
+        reasoningDeltas: number;
+        textDeltas: number;
+        callbackDeltas: number;
+        callbackChars: number;
+        heldTailChars: number;
+        contentType: string;
+    };
+}> {
+    const streamStartedAt = performance.now();
     if (!response.body) throw new ChatEngineError("流式响应没有 body。");
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
     let content = "";
     let rawResponse = "";
+    let readChunks = 0;
+    let bodyBytes = 0;
+    let sseEvents = 0;
+    let parsedPayloads = 0;
+    let reasoningDeltas = 0;
+    let textDeltas = 0;
+    let callbackDeltas = 0;
+    let callbackChars = 0;
+    let firstByteMs: number | null = null;
+    let firstEventMs: number | null = null;
+    let firstTextMs: number | null = null;
+    let firstCallbackMs: number | null = null;
     // 时间戳剥离器会一直扣住流尾巴的 64 个字符等括号闭合，流结束才吐出来。
     // 要求"所见即模型所写"的调用方（独家特调）把它整个关掉：增量来一个字出一个字，
     // 否则模型在末尾写机括标记行（〔记〕这类）时，整行都压在扣留窗里，看起来像卡死。
@@ -846,18 +882,27 @@ async function readSseStream(
     const sseParser = createSseJsonParser();
     const handleParsed = async (parsed: unknown) => {
         const parts = parseProviderStreamDelta(providerKind, parsed);
+        parsedPayloads += 1;
         if (parts.reasoning) {
+            reasoningDeltas += 1;
             await callbacks?.onReasoningDelta?.(parts.reasoning);
         }
         if (parts.content) {
+            textDeltas += 1;
+            if (firstTextMs === null) firstTextMs = Math.round(performance.now() - streamStartedAt);
             const cleanDelta = contentStripper.push(parts.content);
             if (cleanDelta) {
                 content += cleanDelta;
+                callbackDeltas += 1;
+                callbackChars += cleanDelta.length;
+                if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
                 await callbacks?.onDelta?.(cleanDelta);
             }
         }
     };
     const handleEvent = async (eventText: string) => {
+        sseEvents += 1;
+        if (firstEventMs === null) firstEventMs = Math.round(performance.now() - streamStartedAt);
         // 原始流只为调试快照保留头部：长输出整条累积会把低内存设备的 WebView 顶爆
         if (rawResponse.length < 65_536) rawResponse += `${eventText}\n`;
         for (const parsed of sseParser.pushEvent(eventText)) {
@@ -868,6 +913,9 @@ async function readSseStream(
     while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        readChunks += 1;
+        bodyBytes += value?.byteLength ?? 0;
+        if (firstByteMs === null) firstByteMs = Math.round(performance.now() - streamStartedAt);
         buffer += decoder.decode(value, { stream: true });
         const parsed = parseSseEvents(buffer);
         buffer = parsed.rest;
@@ -882,12 +930,36 @@ async function readSseStream(
     for (const parsed of sseParser.flush()) {
         await handleParsed(parsed);
     }
+    const heldTailChars = contentStripper.pendingLength();
     const finalContent = contentStripper.flush();
     if (finalContent) {
         content += finalContent;
+        callbackDeltas += 1;
+        callbackChars += finalContent.length;
+        if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
         await callbacks?.onDelta?.(finalContent);
     }
-    return { content, rawResponse };
+    return {
+        content,
+        rawResponse,
+        diagnostics: {
+            durationMs: Math.round(performance.now() - streamStartedAt),
+            firstByteMs,
+            firstEventMs,
+            firstTextMs,
+            firstCallbackMs,
+            readChunks,
+            bodyBytes,
+            sseEvents,
+            parsedPayloads,
+            reasoningDeltas,
+            textDeltas,
+            callbackDeltas,
+            callbackChars,
+            heldTailChars,
+            contentType: response.headers.get("content-type") || "unknown",
+        },
+    };
 }
 
 export async function sendLLMStreamRequest(
@@ -944,7 +1016,7 @@ export async function sendLLMStreamRequest(
                 await (pluginCallbacks ?? callbacks)?.onReasoningDelta?.(text);
             },
         };
-        const { content: streamedContent, rawResponse } = await readSseStream(response, request.providerKind, streamLogCallbacks, !options?.skipTimestampStrip);
+        const { content: streamedContent, rawResponse, diagnostics } = await readSseStream(response, request.providerKind, streamLogCallbacks, !options?.skipTimestampStrip);
         if (!streamedContent.trim()) {
             throw new ChatEngineError("流式响应没有解析到文本增量。");
         }
@@ -962,7 +1034,16 @@ export async function sendLLMStreamRequest(
             ...apiLogChannelFor(options),
             model: config.defaultModel,
             messages: sanitizedMessages,
-            rawResponse: rawOutput,
+            rawResponse: [
+                rawOutput,
+                "",
+                "[流式诊断]",
+                `provider=${request.providerKind}; content-type=${diagnostics.contentType}`,
+                `duration=${diagnostics.durationMs}ms; first-byte=${diagnostics.firstByteMs ?? "n/a"}ms; first-event=${diagnostics.firstEventMs ?? "n/a"}ms`,
+                `first-text=${diagnostics.firstTextMs ?? "n/a"}ms; first-callback=${diagnostics.firstCallbackMs ?? "n/a"}ms`,
+                `read-chunks=${diagnostics.readChunks}; bytes=${diagnostics.bodyBytes}; sse-events=${diagnostics.sseEvents}; parsed-payloads=${diagnostics.parsedPayloads}`,
+                `reasoning-deltas=${diagnostics.reasoningDeltas}; text-deltas=${diagnostics.textDeltas}; callback-deltas=${diagnostics.callbackDeltas}; callback-chars=${diagnostics.callbackChars}; held-tail=${diagnostics.heldTailChars}`,
+            ].join("\n"),
             reasoning: streamedReasoning.trim() || undefined,
         });
 
