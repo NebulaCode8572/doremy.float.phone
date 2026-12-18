@@ -876,7 +876,7 @@ async function readSseStream(
     // 否则模型在末尾写机括标记行（〔记〕这类）时，整行都压在扣留窗里，看起来像卡死。
     const contentStripper = stripTimestamps
         ? createStreamingTimestampStripper()
-        : { push: (text: string) => text, flush: () => "" };
+        : { push: (text: string) => text, pendingLength: () => 0, flush: () => "" };
 
     // 容错解析：中转把长 JSON 行切开时做碎片重组，不再静默丢增量（见 sse-json.ts）
     const sseParser = createSseJsonParser();
