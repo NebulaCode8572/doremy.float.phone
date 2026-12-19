@@ -251,7 +251,7 @@ export function MemoArchiveApp({ onClose, onNotice }: Props) {
 
   return <main className={styles.root} data-theme={theme} data-font={font} data-font-size={fontSize} data-line-height={lineHeight} data-paper-width={paperWidth}>
     <header className={styles.topbar}>
-      <button type="button" className={styles.iconButton} onClick={goBack} aria-label="返回"><ArrowLeft size={19}/></button>
+      <button type="button" className={styles.iconButton} onPointerDown={event => event.stopPropagation()} onPointerUp={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); goBack(); }} aria-label="返回"><ArrowLeft size={19}/></button>
       <div className={styles.brand}><span className={styles.brandMark}><BookOpen size={18}/></span><div><strong>拾页</strong><small>把日子，写成值得珍藏的句子</small></div></div>
       <div className={styles.spaceWrap}>
         <button className={styles.spaceButton} onClick={() => setSpaceMenu(value => !value)}>
