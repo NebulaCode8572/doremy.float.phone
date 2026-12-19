@@ -242,13 +242,16 @@ export function MemoArchiveApp({ onClose, onNotice }: Props) {
   };
   const goBack = () => {
     if (editorOpen) { setEditorOpen(false); return; }
-    if (selectedId) { setSelectedId(null); return; }
+    // Only navigate back from a detail page when the selected note still exists.
+    // A stale selectedId (for example, after a deleted note) must not trap the
+    // user on the home screen; in that case the back button should close the app.
+    if (selected) { setSelectedId(null); return; }
     onClose();
   };
 
   return <main className={styles.root} data-theme={theme} data-font={font} data-font-size={fontSize} data-line-height={lineHeight} data-paper-width={paperWidth}>
     <header className={styles.topbar}>
-      <button className={styles.iconButton} onClick={goBack} aria-label="返回"><ArrowLeft size={19}/></button>
+      <button type="button" className={styles.iconButton} onClick={goBack} aria-label="返回"><ArrowLeft size={19}/></button>
       <div className={styles.brand}><span className={styles.brandMark}><BookOpen size={18}/></span><div><strong>拾页</strong><small>把日子，写成值得珍藏的句子</small></div></div>
       <div className={styles.spaceWrap}>
         <button className={styles.spaceButton} onClick={() => setSpaceMenu(value => !value)}>
