@@ -1016,7 +1016,9 @@ export async function sendLLMStreamRequest(
                 await (pluginCallbacks ?? callbacks)?.onReasoningDelta?.(text);
             },
         };
-        const { content: streamedContent, rawResponse, diagnostics } = await readSseStream(response, request.providerKind, streamLogCallbacks, !options?.skipTimestampStrip);
+        // 流式预览不能使用 64 字符尾部暂存器：它会把短回复整段扣到请求结束。
+        // 正文在请求完成后仍会统一执行 stripHallucinatedTimestamps，保证最终落库文本干净。
+        const { content: streamedContent, rawResponse, diagnostics } = await readSseStream(response, request.providerKind, streamLogCallbacks, false);
         if (!streamedContent.trim()) {
             throw new ChatEngineError("流式响应没有解析到文本增量。");
         }
@@ -1038,7 +1040,7 @@ export async function sendLLMStreamRequest(
                 rawOutput,
                 "",
                 "[流式诊断]",
-                "diagnostic-build=stream-probe-2026-12-20-a",
+                "diagnostic-build=stream-probe-2026-12-20-b",
                 `provider=${request.providerKind}; content-type=${diagnostics.contentType}`,
                 `duration=${diagnostics.durationMs}ms; first-byte=${diagnostics.firstByteMs ?? "n/a"}ms; first-event=${diagnostics.firstEventMs ?? "n/a"}ms`,
                 `first-text=${diagnostics.firstTextMs ?? "n/a"}ms; first-callback=${diagnostics.firstCallbackMs ?? "n/a"}ms`,
