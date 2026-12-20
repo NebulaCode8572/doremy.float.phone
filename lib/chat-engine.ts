@@ -1319,7 +1319,8 @@ export async function sendLLMToolStreamRequest(
     let firstEventMs: number | null = null;
     let firstTextMs: number | null = null;
     let firstCallbackMs: number | null = null;
-    const contentStripper = createStreamingTimestampStripper();
+    // 原生动作流也不扣留文本尾巴：收到增量就立即交给 UI，避免短回复等到结束才出现。
+    const contentStripper = { push: (text: string) => text, pendingLength: () => 0, flush: () => "" };
     const toolDrafts = new Map<number, StreamToolCallDraft>();
     const firedToolCallStarts = new Set<number>();
 
@@ -2978,6 +2979,7 @@ async function generateChatCompletionCore(
                 // SSE 增量，并通过 onStreamDelta 把原文增量实时交给 UI 层做预览显示。
                 let streamReasoning = "";
                 const streamResult = await sendLLMStreamRequest(config, preset, llmMessages, regexes, meta, {
+                    skipTimestampStrip: true,
                     appId: options?.appId ?? "chat",
                     appTags: requestAppTags,
                     followUpCount: options?.followUpCount,
@@ -3227,6 +3229,7 @@ async function generateChatCompletionCore(
                     if (isSessionStreamingEnabled(session, true)) {
                         let streamReasoning = "";
                         const streamFinal = await sendLLMStreamRequest(config, preset, llmMessages, regexes, meta, {
+                            skipTimestampStrip: true,
                             appId: options?.appId ?? "chat",
                             appTags: requestAppTags,
                             followUpCount: options?.followUpCount,
