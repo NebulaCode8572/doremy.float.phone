@@ -28,7 +28,8 @@ export function stripXmlTagBlocks(text: string, tags: readonly string[]): string
 
 // 与糯米机预览规则对齐：特殊协议块只在最终解析阶段处理，不提前显示原始标签。
 const STREAM_PREVIEW_BLOCK_TAGS = [
-    { open: /\[\[(?:ACTION:CONTRACT|(?:FS_)?DIARY_START)\b/i, close: /\]\]/i },
+    { open: /\[\[ACTION:CONTRACT\b/i, close: /\]\]/i },
+    { open: /\[\[(?:FS_)?DIARY_START\b/i, close: /\[\[(?:FS_)?DIARY_END\]\]/i },
     { open: /\[html\]/i, close: /\[\/html\]/i },
     { open: /<[语語]音[^>]*>/i, close: /<\/\s*[语語]音\s*>/i },
     { open: /<字幕>/i, close: /<\/字幕>/i },
