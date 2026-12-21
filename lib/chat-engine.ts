@@ -1199,7 +1199,7 @@ export async function sendLLMStreamRequest(
                 "",
                 "[流式诊断]",
                 "diagnostic-build=stream-probe-2026-12-21-c",
-                `provider=${request.providerKind}; content-type=${diagnostics.contentType}; stream-mode=${diagnostics.streamMode}`,
+                `provider=${request.providerKind}; content-type=${diagnostics.contentType}; stream-mode=${diagnostics.streamMode}; completion=${diagnostics.completionStatus}`,
                 `duration=${diagnostics.durationMs}ms; first-byte=${diagnostics.firstByteMs ?? "n/a"}ms; first-event=${diagnostics.firstEventMs ?? "n/a"}ms`,
                 `first-text=${diagnostics.firstTextMs ?? "n/a"}ms; first-callback=${diagnostics.firstCallbackMs ?? "n/a"}ms`,
                 `read-chunks=${diagnostics.readChunks}; bytes=${diagnostics.bodyBytes}; sse-events=${diagnostics.sseEvents}; parsed-payloads=${diagnostics.parsedPayloads}`,
