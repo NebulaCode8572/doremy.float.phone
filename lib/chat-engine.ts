@@ -888,6 +888,7 @@ async function readSseStream(
         callbackChars: number;
         heldTailChars: number;
         contentType: string;
+        streamMode: "undecided" | "sse" | "raw";
     };
 }> {
     const streamStartedAt = performance.now();
