@@ -472,10 +472,10 @@ export function resolveChatBackgroundImage(session: Pick<ChatSession, "backgroun
     return loadChatAppSettings().globalChatBackgroundImage || "";
 }
 
-/** 会话是否开启线上流式生成（默认关；按会话独立控制，单聊/群聊都生效） */
+/** 线上回复始终走流式；线下流式仍由会话开关控制。 */
 export function isSessionStreamingEnabled(session: Pick<ChatSession, "streamOnline" | "streamOffline"> | null | undefined, online: boolean): boolean {
-    if (!session) return false;
-    return online ? session.streamOnline === true : session.streamOffline === true;
+    if (online) return true;
+    return session?.streamOffline === true;
 }
 
 export const CHAT_APP_SETTINGS_UPDATED_EVENT = "chat-app-settings-updated";

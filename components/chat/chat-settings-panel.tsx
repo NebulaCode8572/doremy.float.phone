@@ -432,8 +432,8 @@ export function ChatSettingsPanel({
     const [offlineSummaryRetry, setOfflineSummaryRetry] = useState(session.offlineSummaryRetry !== false);
     const [collapseBilingualTranslation, setCollapseBilingualTranslation] = useState(session.collapseBilingualTranslation !== false);
     const [discardInvalidStickers, setDiscardInvalidStickers] = useState(session.discardInvalidStickers === true);
-    // 流式生成：按会话区分（线上/线下），存 ChatSession 字段，默认关
-    const [streamOnline, setStreamOnline] = useState(session.streamOnline === true);
+    // 线上流式由引擎强制开启；线下流式仍按会话独立控制。
+    const [streamOnline] = useState(true);
     const [streamOffline, setStreamOffline] = useState(session.streamOffline === true);
     const defaultBilingualPrompt = session.isGroup ? DEFAULT_GROUP_CHAT_BILINGUAL_PROMPT : DEFAULT_CHAT_BILINGUAL_PROMPT;
     const defaultOfflineBilingualPrompt = session.isGroup ? DEFAULT_GROUP_OFFLINE_CHAT_BILINGUAL_PROMPT : DEFAULT_OFFLINE_CHAT_BILINGUAL_PROMPT;
@@ -1426,14 +1426,13 @@ export function ChatSettingsPanel({
                             <ChatInfoIcon icon={Sparkles} color={BINDING_ACCENTS.api} />
                             <div className="menu-label-group">
                                 <span className="menu-label">线上流式生成</span>
-                                <span className="menu-desc">仅当前会话：线上 AI 回复边生成边显示；关闭则整段返回</span>
+                                <span className="menu-desc">线上 AI 回复强制边生成边显示，始终开启</span>
                             </div>
                             <div className="menu-right">
                                 <Toggle
                                     checked={streamOnline}
-                                    onChange={c => {
-                                        setStreamOnline(c);
-                                        updateSession({ streamOnline: c });
+                                    onChange={() => {
+                                        // 线上流式已由引擎强制开启，不允许关闭。
                                     }}
                                 />
                             </div>
