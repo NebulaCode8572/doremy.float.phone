@@ -151,6 +151,8 @@ export type MediaAttachment = {
 export type ToolResult = {
     name: string;
     success: boolean;
+    /** 原生模型工具调用 ID；用于将并发执行结果准确关联回对应调用。 */
+    toolCallId?: string;
     data?: string;
     error?: string;
     actorName?: string;
@@ -318,6 +320,8 @@ export function parseToolFetches(text: string): ToolFetch[] {
 export type ToolCall = {
     name: string;
     args: Record<string, unknown>;
+    /** 原生模型工具调用 ID；普通文本动作调用不填写。 */
+    toolCallId?: string;
     actor?: string;
 };
 
@@ -466,7 +470,27 @@ export function parseToolCalls(text: string): { cleanText: string; toolCalls: To
 
 export async function executeToolCalls(toolCalls: ToolCall[], context?: ToolExecutionContext): Promise<ToolResult[]> {
     throwIfAborted(context?.signal);
-    return Promise.all(toolCalls.map(call => executeSingleToolCall(call, context, { depth: 0 })));
+    // allSettled 保留输入顺序，并确保某个工具抛错时，其余并发调用也先完成收尾；
+    // 否则 Promise.all 会提前 reject，未完成的副作用仍在后台运行。
+    const settled = await Promise.allSettled(
+        toolCalls.map(call => executeSingleToolCall(call, context, { depth: 0 })),
+    );
+    throwIfAborted(context?.signal);
+    return settled.map((item, index): ToolResult => {
+        const call = toolCalls[index];
+        if (item.status === "fulfilled") {
+            return {
+                ...item.value,
+                ...(call.toolCallId ? { toolCallId: call.toolCallId } : {}),
+            };
+        }
+        return {
+            name: call.name,
+            success: false,
+            error: item.reason instanceof Error ? item.reason.message : String(item.reason || "工具执行失败"),
+            ...(call.toolCallId ? { toolCallId: call.toolCallId } : {}),
+        };
+    });
 }
 
 type ToolExecutionHint = {
