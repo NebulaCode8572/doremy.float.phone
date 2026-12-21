@@ -812,6 +812,7 @@ function createStreamingTimestampStripper() {
                 let index = pending.lastIndexOf(opener);
                 while (index >= 0) {
                     if (!candidates.includes(index)) candidates.push(index);
+                    if (index === 0) break;
                     index = pending.lastIndexOf(opener, index - 1);
                 }
             }
