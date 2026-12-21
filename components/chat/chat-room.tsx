@@ -5375,7 +5375,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         let previewIndex = 0;
         for (const message of messages) {
             if (baseline.has(message.id) || message.role !== "assistant" || (message.mediaType && message.mediaType !== "text")) continue;
-            const content = normalize(message.content || "");
+            const content = normalize(cleanStreamText(message.content || "", {
+                stripXmlTags: streamPreviewTagConfig.online,
+                stripLiterals: streamPreviewTagConfig.stripTexts,
+            }));
             if (!content || previewIndex >= previewTexts.length) continue;
             if (content === normalize(previewTexts[previewIndex])) {
                 ids.add(message.id);
