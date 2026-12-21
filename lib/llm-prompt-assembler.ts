@@ -2235,6 +2235,12 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
             .map(msg => msg.nativeToolResult?.toolCallId)
             .filter((id): id is string => Boolean(id)));
         const includedToolCallIds = new Set<string>();
+        const nativeToolBatchIds = input.nativeToolHistory
+            ? new Set(history
+                .filter(msg => (msg.nativeToolCalls?.length ?? 0) > 0)
+                .map(msg => msg.responseBatchId)
+                .filter((id): id is string => Boolean(id)))
+            : new Set<string>();
 
         let prevTs = "";
         let prevRole = "";
@@ -2282,6 +2288,9 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
                 marker: `History [${distFromBottom}]`,
                 fromHistory: true,
                 imageUrl,
+                reasoning: msg.role === "assistant"
+                    ? (msg.nativeToolReasoning ?? (msg.responseBatchId && nativeToolBatchIds.has(msg.responseBatchId) ? undefined : msg.reasoningText))
+                    : undefined,
             });
         });
     }
