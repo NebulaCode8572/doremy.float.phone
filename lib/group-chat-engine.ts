@@ -806,6 +806,11 @@ export async function generateGroupChatCompletion(
         promptProfile: options?.promptProfile,
         apiConfigId: options?.apiConfigId,
     });
+    // 与糯米机一致：启用工具的整轮请求不把工具协议/参数流显示为普通聊天预览。
+    const streamPreviewDelta = enabledTools.length > 0 ? undefined : callbacks?.onStreamDelta;
+    const toolCallbacks = enabledTools.length > 0 && callbacks
+        ? { ...callbacks, onStreamDelta: undefined }
+        : callbacks;
     const chars = loadCharacters();
     const participantIds = session.participantIds || [];
 
@@ -829,7 +834,7 @@ export async function generateGroupChatCompletion(
             userName,
             appTags,
             signal: options?.signal,
-            callbacks,
+            callbacks: toolCallbacks,
         });
     } else {
 
@@ -851,7 +856,7 @@ export async function generateGroupChatCompletion(
                     debugSessionId: session.id,
                     signal: options?.signal,
                 }, {
-                    onDelta: (text) => callbacks?.onStreamDelta?.(text),
+                    onDelta: (text) => streamPreviewDelta?.(text),
                     // 流式下 onReasoningDelta 是单段增量：累积后再喂 onReasoning（保持整段请求语义）
                     // 预设开启「线上标签解析」时不透传原生思维链（改由下方标签提取）
                     onReasoningDelta: onlineThinkingEnabled ? undefined : (text) => { streamReasoning += text; callbacks?.onReasoning?.(streamReasoning); },
@@ -1026,7 +1031,7 @@ export async function generateGroupChatCompletion(
                             debugSessionId: session.id,
                             signal: options?.signal,
                         }, {
-                            onDelta: (text) => callbacks?.onStreamDelta?.(text),
+                            onDelta: (text) => streamPreviewDelta?.(text),
                             // 流式下 onReasoningDelta 是单段增量：累积后再喂 onReasoning（保持整段请求语义）
                             // 预设开启「线上标签解析」时不透传原生思维链（改由下方标签提取）
                             onReasoningDelta: onlineThinkingEnabled ? undefined : (text) => { streamReasoning += text; callbacks?.onReasoning?.(streamReasoning); },
