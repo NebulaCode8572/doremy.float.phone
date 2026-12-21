@@ -1168,6 +1168,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const streamAccumRef = useRef(""); // 模型返回的完整正文增量；不做人工逐字播放
     const streamPreviewTimerRef = useRef<number | null>(null);
     const streamPreviewDirtyRef = useRef(false);
+    const streamBaselineIdsRef = useRef<Set<string> | null>(null);
+    const streamPreviewShownRef = useRef(false);
     const offlineStreamAccumRef = useRef("");
 
     // 预览只节流界面刷新，不改变模型真实生成速度；每次始终按累计全文重算。
@@ -1178,6 +1180,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }
         streamAccumRef.current = "";
         streamPreviewDirtyRef.current = false;
+        streamBaselineIdsRef.current = null;
+        streamPreviewShownRef.current = false;
     };
     const publishStreamPreview = () => {
         streamPreviewDirtyRef.current = false;
@@ -1197,14 +1201,19 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     texts: splitStreamPreviewSegments(cleanStreamText(item.responseText, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })),
                 }))
                 .filter(item => item.texts.length > 0);
+            if (parts.length) streamPreviewShownRef.current = true;
             setStreamPreview(parts.length ? { parts } : null);
         } else {
             const texts = splitStreamPreviewSegments(cleanStreamText(raw, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts }));
+            if (texts.length) streamPreviewShownRef.current = true;
             setStreamPreview(texts.length ? { texts } : null);
         }
     };
     const queueStreamDelta = (delta: string) => {
         if (!delta) return;
+        if (streamBaselineIdsRef.current === null) {
+            streamBaselineIdsRef.current = new Set(messages.map(message => message.id));
+        }
         streamAccumRef.current += delta;
         streamPreviewDirtyRef.current = true;
         if (streamPreviewTimerRef.current !== null) return;
@@ -3448,7 +3457,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     },
                 );
                 if (!isCurrentGeneration()) return;
-                await processGroupParts(results, setMessages, generationGuard, roundReasoning, { instantReveal: isSessionStreamingEnabled(session, true) });
+                await processGroupParts(results, setMessages, generationGuard, roundReasoning, { instantReveal: streamPreviewShownRef.current });
                 resetStreamPreview();
                 setStreamPreview(null);
             } else {
@@ -3473,7 +3482,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     },
                 );
                 if (!isCurrentGeneration()) return;
-                const result = await splitAndSaveAIMessages(flattenCompletionResult(cr), { ...generationGuard, reasoningText: capturedReasoning, instantReveal: isSessionStreamingEnabled(session, true) });
+                const result = await splitAndSaveAIMessages(flattenCompletionResult(cr), { ...generationGuard, reasoningText: capturedReasoning, instantReveal: streamPreviewShownRef.current });
                 resetStreamPreview();
                 setStreamPreview(null);
                 if (!isCurrentGeneration()) return;
@@ -3870,7 +3879,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         const visibleResults = parseGroupChatResponse(content, nameToId)
                             .filter(item => item.responseText.trim());
                         if (visibleResults.length > 0) {
-                            await processGroupParts(visibleResults, setMessages, generationGuard, reasoning, { instantReveal: isSessionStreamingEnabled(session, true) });
+                            await processGroupParts(visibleResults, setMessages, generationGuard, reasoning, { instantReveal: streamPreviewShownRef.current });
                         }
 
                         throwIfGenerationStopped(generationGuard);
@@ -3912,7 +3921,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     await Promise.allSettled(streamedImageReplacementTasks);
                     throwIfGenerationStopped(generationGuard);
                 }
-                await processGroupParts(results, setMessages, generationGuard, pendingGroupReasoning, { instantReveal: isSessionStreamingEnabled(session, true) });
+                await processGroupParts(results, setMessages, generationGuard, pendingGroupReasoning, { instantReveal: streamPreviewShownRef.current });
             } else {
                 let lastSendResult: Awaited<ReturnType<typeof splitAndSaveAIMessages>> | undefined;
                 // 每轮 LLM 调用的思维链，onReasoning 先于该轮 onTextPart 触发
@@ -3933,7 +3942,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         if (text.trim()) {
                             const reasoningText = pendingReasoning;
                             pendingReasoning = undefined;
-                            lastSendResult = await splitAndSaveAIMessages(text, { ...options, ...generationGuard, reasoningText, instantReveal: isSessionStreamingEnabled(session, true) });
+                            lastSendResult = await splitAndSaveAIMessages(text, { ...options, ...generationGuard, reasoningText, instantReveal: streamPreviewShownRef.current });
                         }
                         // 正式消息已落库后再撤掉预览，避免交接时出现空档。
                         resetStreamPreview();
@@ -3960,7 +3969,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         // bubbles. The native tool-call metadata then rides on a separate
                         // empty carrier message — mirroring the group-chat path above.
                         if (content.trim()) {
-                            await splitAndSaveAIMessages(content, { ...generationGuard, reasoningText: reasoning, instantReveal: isSessionStreamingEnabled(session, true) });
+                            await splitAndSaveAIMessages(content, { ...generationGuard, reasoningText: reasoning, instantReveal: streamPreviewShownRef.current });
                         }
                         if (!isCurrentGeneration()) return;
                         const carrier = pushChatMessage({
@@ -5354,15 +5363,38 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
     // ── Voice call message grouping ──────────────────
     // Deduplicate messages (staggered timeouts + concurrent reloads can cause duplicates)
+    const streamHandoverIds = useMemo(() => {
+        const baseline = streamBaselineIdsRef.current;
+        if (!streamPreview || !baseline) return new Set<string>();
+        const previewTexts = session.isGroup
+            ? (streamPreview.parts || []).flatMap(part => part.texts)
+            : (streamPreview.texts || []);
+        if (previewTexts.length === 0) return new Set<string>();
+        const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
+        const ids = new Set<string>();
+        let previewIndex = 0;
+        for (const message of messages) {
+            if (baseline.has(message.id) || message.role !== "assistant") continue;
+            const content = normalize(message.content || "");
+            if (!content || previewIndex >= previewTexts.length) continue;
+            if (content === normalize(previewTexts[previewIndex])) {
+                ids.add(message.id);
+                previewIndex += 1;
+            }
+        }
+        return ids;
+    }, [messages, streamPreview, session.isGroup]);
+
     const dedupedMessages = useMemo(() => {
         const seen = new Set<string>();
         return displayMessages.filter(m => {
+            if (streamHandoverIds.has(m.id)) return false;
             if (isReadingDiscussMessage(m)) return false;
             if (seen.has(m.id)) return false;
             seen.add(m.id);
             return true;
         });
-    }, [displayMessages]);
+    }, [displayMessages, streamHandoverIds]);
 
     const projectedMessages = useMemo<RenderChatMessage[]>(() => {
         const batches = new Map<string, ChatMessage[]>();
