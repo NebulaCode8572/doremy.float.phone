@@ -805,15 +805,21 @@ function createStreamingTimestampStripper() {
     return {
         push(text: string): string {
             pending += text;
+            // 从右向左尝试：时区说明可能带括号，不能让内部括号遮住外层日期前缀。
             const openers = ["（", "(", "[", "【"];
-            let lastOpen = -1;
+            const candidates: number[] = [];
             for (const opener of openers) {
-                lastOpen = Math.max(lastOpen, pending.lastIndexOf(opener));
+                let index = pending.lastIndexOf(opener);
+                while (index >= 0) {
+                    if (!candidates.includes(index)) candidates.push(index);
+                    index = pending.lastIndexOf(opener, index - 1);
+                }
             }
-            if (lastOpen >= 0) {
-                const candidate = pending.slice(lastOpen);
+            candidates.sort((a, b) => b - a);
+            for (const index of candidates) {
+                const candidate = pending.slice(index);
                 if (candidate.length <= maxPending && partialTimestamp.test(candidate)) {
-                    const emit = pending.slice(0, lastOpen);
+                    const emit = pending.slice(0, index);
                     pending = candidate;
                     return stripHallucinatedTimestamps(emit);
                 }
