@@ -2927,6 +2927,8 @@ async function generateChatCompletionCore(
     bailoutRef: ReplyBailoutRef,
 ): Promise<ChatCompletionResult> {
     const { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled } = await buildChatPromptMessages(session, history, options);
+    // 与糯米机一致：工具模式的流包含工具协议/参数，不作为普通聊天气泡预览。
+    const streamPreviewDelta = toolsEnabled ? undefined : callbacks?.onStreamDelta;
     await routeChatImagesThroughGlobalVision(llmMessages, options?.signal);
     const requestAppTags = mergeAppTags(options?.appTags, options?.promptProfile?.appTags, options?.appId ?? "chat");
 
@@ -2988,7 +2990,7 @@ async function generateChatCompletionCore(
             regexes,
             userIdentity,
             options,
-            callbacks,
+            callbacks: { ...callbacks, onStreamDelta: undefined },
             bailoutRef,
         });
     }
@@ -3018,7 +3020,7 @@ async function generateChatCompletionCore(
                     debugSessionId: session.id,
                     signal: options?.signal,
                 }, {
-                    onDelta: (text) => callbacks?.onStreamDelta?.(text),
+                    onDelta: (text) => streamPreviewDelta?.(text),
                     // 流式下 onReasoningDelta 是单段增量：累积后再喂 onReasoning（保持整段请求语义）
                     // 预设开启「线上标签解析」时不透传原生思维链（改由下方标签提取）
                     onReasoningDelta: onlineThinking.enabled ? undefined : (text) => { streamReasoning += text; callbacks?.onReasoning?.(streamReasoning); },
@@ -3267,7 +3269,7 @@ async function generateChatCompletionCore(
                             debugSessionId: session.id,
                             signal: options?.signal,
                         }, {
-                            onDelta: (text) => callbacks?.onStreamDelta?.(text),
+                            onDelta: (text) => streamPreviewDelta?.(text),
                             // 流式下 onReasoningDelta 是单段增量：累积后再喂 onReasoning（保持整段请求语义）。
                             // 预设开启「线上标签解析」时不透传原生思维链（改由下方标签提取）
                             onReasoningDelta: onlineThinking.enabled ? undefined : (text) => { streamReasoning += text; callbacks?.onReasoning?.(streamReasoning); },
