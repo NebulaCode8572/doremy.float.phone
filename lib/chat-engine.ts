@@ -2387,6 +2387,7 @@ export function nativeChatToolCallToTextCall(call: LlmToolCall, bundle: NativeCh
     return {
         name: bundle.nameMap.get(call.name) || call.name,
         args: call.args,
+        toolCallId: call.id,
     };
 }
 
@@ -3062,7 +3063,13 @@ async function generateNativeChatCompletion(
             formattedContent: string;
             realResult?: ToolResult;
         }> = [];
-        let realResultIndex = 0;
+        const realResultsByCallId = new Map<string, ToolResult>();
+        for (const realResult of realResults) {
+            if (!realResult.toolCallId || realResultsByCallId.has(realResult.toolCallId)) {
+                throw new ChatEngineError("工具执行结果缺少唯一的调用 ID，已停止后续模型请求。");
+            }
+            realResultsByCallId.set(realResult.toolCallId, realResult);
+        }
         let expandedChanged = false;
 
         for (const nativeCall of result.toolCalls) {
@@ -3085,13 +3092,12 @@ async function generateNativeChatCompletion(
                 continue;
             }
 
-            const realResult = realResults[realResultIndex] || {
+            const realResult = realResultsByCallId.get(nativeCall.id) || {
                 name: nativeBundle.nameMap.get(nativeCall.name) || nativeCall.name,
                 success: false,
-                error: "动作结果缺失。",
-                userNotice: `✗ ${nativeBundle.nameMap.get(nativeCall.name) || nativeCall.name}: 动作结果缺失。`,
+                error: "动作结果缺失或调用 ID 不匹配。",
+                userNotice: `✗ ${nativeBundle.nameMap.get(nativeCall.name) || nativeCall.name}: 动作结果缺失或调用 ID 不匹配。`,
             };
-            realResultIndex += 1;
             const sourceKey = nativeBundle.realToolSourceMap.get(nativeCall.name);
             if (sourceKey && expandableSourceKeys.has(sourceKey)) {
                 expandedSourceIds = touchNativeExpandedToolSource(expandedSourceIds, sourceKey);
