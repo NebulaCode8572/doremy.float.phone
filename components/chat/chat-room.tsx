@@ -1158,9 +1158,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [offlineVisibleCount, setOfflineVisibleCount] = useState(OFFLINE_INITIAL_LOAD);
     const [pendingOfflineUserText, setPendingOfflineUserText] = useState("");
     const [isOfflineGenerating, setIsOfflineGenerating] = useState(false);
-    // 流式生成预览：线上（单聊/群聊）与线下各一份，生成中实时刷新，结束后清空
+    // 流式生成预览：线上（单聊/群聊）与线下各一份，生成中合并刷新，正式消息落库后交接
     const [streamPreview, setStreamPreview] = useState<null | {
-        /** 单聊：按空行定型的分段气泡列表，最后一段在打字 */
+        /** 单聊：按空行定型的分段气泡列表 */
         texts?: string[];
         parts?: { characterId: string; characterName: string; texts: string[] }[];
     }>(null);
@@ -3771,7 +3771,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             return;
                         }
                         const cleanedEditableText = cleanEditableAssistantText(text);
-                        if (!cleanedEditableText) return;
+                        if (!cleanedEditableText) {
+                            resetStreamPlayback();
+                            setStreamPreview(null);
+                            return;
+                        }
                         const roundReasoning = pendingGroupReasoning;
                         pendingGroupReasoning = undefined;
                         const responseBatchId = options?.responseBatchId || createResponseBatchId();
