@@ -1407,11 +1407,19 @@ function mergeToolCallDelta(drafts: Map<number, StreamToolCallDraft>, delta: Llm
     });
 }
 
-function finalizeStreamToolCalls(drafts: Map<number, StreamToolCallDraft>): { calls: LlmToolCall[]; truncatedNames: string[] } {
+function finalizeStreamToolCalls(
+    drafts: Map<number, StreamToolCallDraft>,
+    toolDefinitions: LlmToolDefinition[],
+): { calls: LlmToolCall[]; truncatedNames: string[] } {
     const calls: LlmToolCall[] = [];
     const truncatedNames: string[] = [];
     for (const [index, draft] of [...drafts.entries()].sort(([a], [b]) => a - b)) {
         if (!draft.name) continue;
+        const definition = toolDefinitions.find(tool => tool.name === draft.name);
+        if (!definition) {
+            truncatedNames.push(draft.name);
+            continue;
+        }
         let args: unknown = draft.args;
         if (args == null) {
             // 没有收到任何参数片段时不能默认补成 {}：这可能是连接中断留下的半个工具调用。
@@ -1428,6 +1436,14 @@ function finalizeStreamToolCalls(drafts: Map<number, StreamToolCallDraft>): { ca
             }
         }
         if (!args || typeof args !== "object" || Array.isArray(args)) {
+            truncatedNames.push(draft.name);
+            continue;
+        }
+        const required = Array.isArray(definition.parameters.required)
+            ? definition.parameters.required.filter((key): key is string => typeof key === "string")
+            : [];
+        if (required.some(key => !Object.prototype.hasOwnProperty.call(args, key))) {
+            // JSON 本身可能完整，但如果缺少工具 Schema 声明的必填字段，仍可能是被截断的前缀。
             truncatedNames.push(draft.name);
             continue;
         }
@@ -1698,7 +1714,7 @@ export async function sendLLMToolStreamRequest(
             ...m,
             content: typeof m.content === "string" ? m.content : "[vision: 含图片的多模态消息]",
         }));
-        const { calls: toolCalls, truncatedNames } = finalizeStreamToolCalls(toolDrafts);
+        const { calls: toolCalls, truncatedNames } = finalizeStreamToolCalls(toolDrafts, tools);
         const diagnostics = {
             durationMs: Math.round(performance.now() - streamStartedAt),
             firstByteMs,
@@ -1733,7 +1749,7 @@ export async function sendLLMToolStreamRequest(
         // 一轮中只要有一个工具调用参数不完整，就整批拒绝，避免其他调用先产生副作用。
         if (truncatedNames.length > 0) {
             throw new ChatEngineError(
-                `原生工具调用参数不完整，已阻止执行：${truncatedNames.join("、")}。请重试本轮。`,
+                `原生工具调用参数不完整或缺少必填字段，已阻止执行：${truncatedNames.join("、")}。请重试本轮。`,
             );
         }
 
