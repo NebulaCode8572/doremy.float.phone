@@ -1397,7 +1397,23 @@ type StreamToolCallDraft = {
 };
 
 function mergeToolCallDelta(drafts: Map<number, StreamToolCallDraft>, delta: LlmToolCallDelta): void {
+    if (!Number.isInteger(delta.index) || delta.index < 0) {
+        throw new ChatEngineError("工具调用缺少有效的稳定 index，已拒绝执行这一批工具。");
+    }
     const current = drafts.get(delta.index) || { argsText: "" };
+    if (delta.id) {
+        for (const [index, draft] of drafts) {
+            if (index !== delta.index && draft.id === delta.id) {
+                throw new ChatEngineError("多个工具调用复用了同一个 ID，已拒绝执行这一批工具。");
+            }
+        }
+    }
+    if (current.id && delta.id && current.id !== delta.id) {
+        throw new ChatEngineError("同一工具调用的 ID 在流式过程中发生变化，已拒绝执行。");
+    }
+    if (current.name && delta.name && current.name !== delta.name) {
+        throw new ChatEngineError("同一工具调用的名称在流式过程中发生冲突，已拒绝执行。");
+    }
     drafts.set(delta.index, {
         id: delta.id ?? current.id,
         name: delta.name ?? current.name,
@@ -1438,8 +1454,12 @@ function finalizeStreamToolCalls(
 ): { calls: LlmToolCall[]; truncatedNames: string[] } {
     const calls: LlmToolCall[] = [];
     const truncatedNames: string[] = [];
+    const seenIds = new Set<string>();
     for (const [index, draft] of [...drafts.entries()].sort(([a], [b]) => a - b)) {
-        if (!draft.name) continue;
+        if (!draft.name) {
+            truncatedNames.push(`工具调用 #${index}（缺少名称）`);
+            continue;
+        }
         const definition = toolDefinitions.find(tool => tool.name === draft.name);
         if (!definition) {
             truncatedNames.push(draft.name);
@@ -1472,8 +1492,14 @@ function finalizeStreamToolCalls(
             truncatedNames.push(draft.name);
             continue;
         }
+        const callId = draft.id || `tool_${Date.now()}_${index}`;
+        if (seenIds.has(callId)) {
+            truncatedNames.push(draft.name);
+            continue;
+        }
+        seenIds.add(callId);
         const call: LlmToolCall = {
-            id: draft.id || `tool_${Date.now()}_${index}`,
+            id: callId,
             name: draft.name,
             args: args as Record<string, unknown>,
         };
@@ -1530,6 +1556,9 @@ export async function sendLLMToolStreamRequest(
     const contentStripper = { push: (text: string) => text, pendingLength: () => 0, flush: () => "" };
     const toolDrafts = new Map<number, StreamToolCallDraft>();
     const firedToolCallStarts = new Set<number>();
+    // Gemini 不返回稳定的 tool-call index/ID；为每个完整 functionCall 分配本轮唯一 index。
+    const geminiToolIndexes = new Map<string, number>();
+    let nextGeminiToolIndex = 0;
 
     try {
         const response = await fetchLlmPayload(request, { signal: llmAbort.signal });
@@ -1566,17 +1595,26 @@ export async function sendLLMToolStreamRequest(
                 emitChatPluginEvent("llm.streamChunk", { chunk: delta.content, sessionId: options?.debugSessionId, purpose: pluginPurpose });
                 await callbacks?.onDelta?.(delta.content);
             }
-            for (const toolDelta of delta.toolCallDeltas || []) {
+            for (const incomingToolDelta of delta.toolCallDeltas || []) {
                 toolDeltas += 1;
+                let toolDelta = incomingToolDelta;
+                if (request.providerKind === "gemini") {
+                    if (!incomingToolDelta.id) {
+                        throw new ChatEngineError("Gemini 工具调用缺少可区分的身份，已拒绝执行。");
+                    }
+                    let stableIndex = geminiToolIndexes.get(incomingToolDelta.id);
+                    if (stableIndex === undefined) {
+                        stableIndex = nextGeminiToolIndex++;
+                        geminiToolIndexes.set(incomingToolDelta.id, stableIndex);
+                    }
+                    toolDelta = { ...incomingToolDelta, index: stableIndex };
+                }
                 mergeToolCallDelta(toolDrafts, toolDelta);
                 if (!firedToolCallStarts.has(toolDelta.index)) {
                     const draft = toolDrafts.get(toolDelta.index);
-                    if (draft?.name) {
+                    // 不用临时 ID 提前通知 UI，避免后续收到 provider ID 时发生身份错位。
+                    if (draft?.name && draft.id) {
                         firedToolCallStarts.add(toolDelta.index);
-                        if (!draft.id) {
-                            draft.id = "tool_" + Date.now() + "_" + toolDelta.index;
-                            toolDrafts.set(toolDelta.index, draft);
-                        }
                         await callbacks?.onToolCallStart?.({
                             id: draft.id,
                             name: draft.name,
