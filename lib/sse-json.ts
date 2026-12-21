@@ -85,7 +85,7 @@ export function createSseJsonParser(): SseJsonParser {
     return {
         pushEvent(eventText: string): unknown[] {
             const out: unknown[] = [];
-            if (eventText.split(/\\r?\\n/).some((line) => /^event:\\s*message_stop\\s*$/i.test(line))) done = true;
+            if (eventText.split(/\r?\n/).some((line) => /^event:\s*message_stop\s*$/i.test(line))) done = true;
             const records: string[] = [];
             for (const line of eventText.split("\n")) {
                 if (line.startsWith("data:")) {
