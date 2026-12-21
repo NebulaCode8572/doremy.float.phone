@@ -897,6 +897,9 @@ async function readSseStream(
     let buffer = "";
     let content = "";
     let rawResponse = "";
+    let streamMode: "undecided" | "sse" | "raw" = "undecided";
+    let rawFallbackBody = "";
+    const responseContentType = response.headers.get("content-type") || "";
     let readChunks = 0;
     let bodyBytes = 0;
     let sseEvents = 0;
@@ -954,19 +957,56 @@ async function readSseStream(
         readChunks += 1;
         bodyBytes += value?.byteLength ?? 0;
         if (firstByteMs === null) firstByteMs = Math.round(performance.now() - streamStartedAt);
-        buffer += decoder.decode(value, { stream: true });
-        const parsed = parseSseEvents(buffer);
-        buffer = parsed.rest;
-        for (const eventText of parsed.events) {
-            await handleEvent(eventText);
-            if (sseParser.isDone()) {
-                // 与 SullyOS 一样：上游已明确结束时立即释放连接，不等待代理关闭 HTTP socket。
-                try { await reader.cancel(); } catch { /* 已收到完整终止标记 */ }
-                break streamReadLoop;
+        const chunkText = decoder.decode(value, { stream: true });
+        if (streamMode === "undecided") {
+            rawFallbackBody += chunkText;
+            const firstLine = rawFallbackBody.split(/\r?\n/, 1)[0].trimStart();
+            if (/^(data:|event:|id:|retry:|:)/.test(firstLine)) {
+                streamMode = "sse";
+                buffer = rawFallbackBody;
+                rawFallbackBody = "";
+            } else if (/^[{[<"]/.test(firstLine)) {
+                // 某些中转忽略 stream:true，返回整包 JSON；HTML 则通常是代理错误页。
+                streamMode = "raw";
+            } else if (responseContentType.toLowerCase().includes("text/event-stream")) {
+                // SSE 的首个字段名可能被网络分块拆开（例如先收到 "da"）。
+                if (/^(?:d|da|dat|data|e|ev|eve|even|event|:|i|id|r|re|ret|retr|retry)$/.test(firstLine)) continue;
+                streamMode = "sse";
+                buffer = rawFallbackBody;
+                rawFallbackBody = "";
+            } else if (rawFallbackBody.includes("\n")) {
+                streamMode = "raw";
+            } else {
+                continue;
+            }
+        } else if (streamMode === "raw") {
+            rawFallbackBody += chunkText;
+        } else {
+            buffer += chunkText;
+        }
+
+        if (streamMode === "sse") {
+            const parsed = parseSseEvents(buffer);
+            buffer = parsed.rest;
+            for (const eventText of parsed.events) {
+                await handleEvent(eventText);
+                if (sseParser.isDone()) {
+                    // 与 SullyOS 一样：上游已明确结束时立即释放连接，不等待代理关闭 HTTP socket。
+                    try { await reader.cancel(); } catch { /* 已收到完整终止标记 */ }
+                    break streamReadLoop;
+                }
             }
         }
+        if (streamMode === "raw" && rawFallbackBody.length > 8_000_000) {
+            throw new ChatEngineError("API 返回了过大的非流式响应（超过 8 MB），已停止读取。");
+        }
     }
-    if (!sseParser.isDone()) {
+    if (streamMode === "undecided") {
+        rawFallbackBody += decoder.decode();
+        streamMode = "raw";
+    } else if (streamMode === "raw") {
+        rawFallbackBody += decoder.decode();
+    } else if (!sseParser.isDone()) {
         buffer += decoder.decode();
         if (buffer.trim()) {
             await handleEvent(buffer);
@@ -975,6 +1015,56 @@ async function readSseStream(
             await handleParsed(parsed);
         }
     }
+
+    if (streamMode === "raw") {
+        const trimmed = rawFallbackBody.trim();
+        if (!trimmed) {
+            throw new ChatEngineError(`API 返回了空响应（HTTP ${response.status}，content-type: ${responseContentType || "unknown"}）。`);
+        }
+        if (trimmed.startsWith("<")) {
+            const preview = trimmed.replace(/\\s+/g, " ").slice(0, 180);
+            throw new ChatEngineError(`API 返回了 HTML 而不是模型 JSON（HTTP ${response.status}）：${preview}`);
+        }
+        let payload: unknown;
+        try {
+            payload = JSON.parse(trimmed) as unknown;
+        } catch {
+            const preview = trimmed.replace(/\\s+/g, " ").slice(0, 180);
+            throw new ChatEngineError(`API 返回的既不是 SSE，也不是有效 JSON（HTTP ${response.status}）：${preview}`);
+        }
+        if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+            const record = payload as Record<string, unknown>;
+            if (record.error) {
+                const rawError = record.error;
+                const message = typeof rawError === "string"
+                    ? rawError
+                    : rawError && typeof rawError === "object"
+                        ? String((rawError as Record<string, unknown>).message ?? (rawError as Record<string, unknown>).msg ?? JSON.stringify(rawError))
+                        : String(rawError);
+                const status = Number(record.status);
+                throw new ChatEngineError(`API 返回错误${Number.isInteger(status) && status >= 400 ? ` ${status}` : ""}：${message.slice(0, 320)}`);
+            }
+        }
+        const parsed = parseProviderResponse(providerKind, payload);
+        if (parsed.reasoning) {
+            reasoningDeltas += 1;
+            await callbacks?.onReasoningDelta?.(parsed.reasoning);
+        }
+        if (parsed.content) {
+            textDeltas += 1;
+            if (firstTextMs === null) firstTextMs = Math.round(performance.now() - streamStartedAt);
+            const cleanDelta = contentStripper.push(parsed.content);
+            if (cleanDelta) {
+                content += cleanDelta;
+                callbackDeltas += 1;
+                callbackChars += cleanDelta.length;
+                if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
+                await callbacks?.onDelta?.(cleanDelta);
+            }
+        }
+        rawResponse = trimmed.slice(0, 65_536);
+    }
+
     const heldTailChars = contentStripper.pendingLength();
     const finalContent = contentStripper.flush();
     if (finalContent) {
@@ -1002,7 +1092,8 @@ async function readSseStream(
             callbackDeltas,
             callbackChars,
             heldTailChars,
-            contentType: response.headers.get("content-type") || "unknown",
+            contentType: responseContentType || "unknown",
+            streamMode,
         },
     };
 }
@@ -1087,7 +1178,7 @@ export async function sendLLMStreamRequest(
                 "",
                 "[流式诊断]",
                 "diagnostic-build=stream-probe-2026-12-21-c",
-                `provider=${request.providerKind}; content-type=${diagnostics.contentType}`,
+                `provider=${request.providerKind}; content-type=${diagnostics.contentType}; stream-mode=${diagnostics.streamMode}`,
                 `duration=${diagnostics.durationMs}ms; first-byte=${diagnostics.firstByteMs ?? "n/a"}ms; first-event=${diagnostics.firstEventMs ?? "n/a"}ms`,
                 `first-text=${diagnostics.firstTextMs ?? "n/a"}ms; first-callback=${diagnostics.firstCallbackMs ?? "n/a"}ms`,
                 `read-chunks=${diagnostics.readChunks}; bytes=${diagnostics.bodyBytes}; sse-events=${diagnostics.sseEvents}; parsed-payloads=${diagnostics.parsedPayloads}`,
