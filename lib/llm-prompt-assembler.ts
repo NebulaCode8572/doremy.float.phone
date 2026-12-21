@@ -508,12 +508,14 @@ function pushChronologicalShortTermBlocks(params: {
         .map(msg => msg.nativeToolResult?.toolCallId)
         .filter((id): id is string => Boolean(id)));
     const includedToolCallIds = new Set<string>();
-    // A visible assistant bubble and its hidden native-tool carrier are one model turn.
-    // Keep reasoning_content only on the carrier that also contains tool_calls.
-    const nativeToolBatchIds = new Set(history
-        .filter(msg => (msg.nativeToolCalls?.length ?? 0) > 0)
-        .map(msg => msg.responseBatchId)
-        .filter((id): id is string => Boolean(id)));
+    // Only suppress the visible bubble's copy when native tool history will
+    // actually serialize the hidden carrier into the provider request.
+    const nativeToolBatchIds = params.nativeToolHistory
+        ? new Set(history
+            .filter(msg => (msg.nativeToolCalls?.length ?? 0) > 0)
+            .map(msg => msg.responseBatchId)
+            .filter((id): id is string => Boolean(id)))
+        : new Set<string>();
 
     items.forEach((item, idx) => {
         const depth = totalItems - idx;
@@ -991,12 +993,13 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
             .map(msg => msg.nativeToolResult?.toolCallId)
             .filter((id): id is string => Boolean(id)));
         const includedToolCallIds = new Set<string>();
-    // A visible assistant bubble and its hidden native-tool carrier are one model turn.
-    // Keep reasoning_content only on the carrier that also contains tool_calls.
-    const nativeToolBatchIds = new Set(history
-        .filter(msg => (msg.nativeToolCalls?.length ?? 0) > 0)
-        .map(msg => msg.responseBatchId)
-        .filter((id): id is string => Boolean(id)));
+        // Only suppress the visible bubble's copy when native tool history is serialized.
+        const nativeToolBatchIds = input.nativeToolHistory
+            ? new Set(history
+                .filter(msg => (msg.nativeToolCalls?.length ?? 0) > 0)
+                .map(msg => msg.responseBatchId)
+                .filter((id): id is string => Boolean(id)))
+            : new Set<string>();
 
         let prevTs = "";
         let prevRole = "";
@@ -1062,8 +1065,8 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                 fromHistory: true,
                 imageUrl,
                 reasoning: msg.role === "assistant"
-                ? (msg.nativeToolReasoning ?? (msg.responseBatchId && nativeToolBatchIds.has(msg.responseBatchId) ? undefined : msg.reasoningText))
-                : undefined,
+                    ? (msg.nativeToolReasoning ?? (msg.responseBatchId && nativeToolBatchIds.has(msg.responseBatchId) ? undefined : msg.reasoningText))
+                    : undefined,
             });
 
             // Retracted: keep the original message above, then append a system notice
@@ -1720,12 +1723,14 @@ function pushGroupChronologicalShortTermBlocks(params: {
         .map(msg => msg.nativeToolResult?.toolCallId)
         .filter((id): id is string => Boolean(id)));
     const includedToolCallIds = new Set<string>();
-    // A visible assistant bubble and its hidden native-tool carrier are one model turn.
-    // Keep reasoning_content only on the carrier that also contains tool_calls.
-    const nativeToolBatchIds = new Set(history
-        .filter(msg => (msg.nativeToolCalls?.length ?? 0) > 0)
-        .map(msg => msg.responseBatchId)
-        .filter((id): id is string => Boolean(id)));
+    // Only suppress the visible bubble's copy when native tool history will
+    // actually serialize the hidden carrier into the provider request.
+    const nativeToolBatchIds = nativeToolHistory
+        ? new Set(history
+            .filter(msg => (msg.nativeToolCalls?.length ?? 0) > 0)
+            .map(msg => msg.responseBatchId)
+            .filter((id): id is string => Boolean(id)))
+        : new Set<string>();
     let prevTs = "";
     let prevRole = "";
     let prevWasHistory = false;
@@ -2230,12 +2235,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
             .map(msg => msg.nativeToolResult?.toolCallId)
             .filter((id): id is string => Boolean(id)));
         const includedToolCallIds = new Set<string>();
-    // A visible assistant bubble and its hidden native-tool carrier are one model turn.
-    // Keep reasoning_content only on the carrier that also contains tool_calls.
-    const nativeToolBatchIds = new Set(history
-        .filter(msg => (msg.nativeToolCalls?.length ?? 0) > 0)
-        .map(msg => msg.responseBatchId)
-        .filter((id): id is string => Boolean(id)));
+
         let prevTs = "";
         let prevRole = "";
         history.forEach((msg, idx) => {
