@@ -987,6 +987,8 @@ export async function sendLLMStreamRequest(
     meta?: { characterName?: string; userName?: string },
     options?: {
         skipOutputRegex?: boolean;
+        /** @deprecated 保留旧调用点兼容；最终落库始终清理幻觉时间戳。 */
+        skipTimestampStrip?: boolean;
         includeReasoning?: boolean;
         appId?: string;
         appTags?: string[];
