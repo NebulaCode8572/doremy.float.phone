@@ -57,7 +57,7 @@ export function createSseJsonParser(): SseJsonParser {
         return String(value ?? "上游返回了未说明原因的流式错误").slice(0, 320);
     };
 
-    const setStreamError = (value: unknown, eventIsError = false): void => {
+    const setStreamError = (value: unknown): void => {
         const record = value && typeof value === "object" && !Array.isArray(value)
             ? value as Record<string, unknown>
             : {};
@@ -65,12 +65,14 @@ export function createSseJsonParser(): SseJsonParser {
         const firstChoice = choices[0] && typeof choices[0] === "object"
             ? choices[0] as Record<string, unknown>
             : {};
-        const rawError = record.error ?? firstChoice.error ?? value;
-        const statusCandidate = rawError && typeof rawError === "object"
+        const rawError = hasMeaningfulError(record.error)
+            ? record.error
+            : hasMeaningfulError(firstChoice.error) ? firstChoice.error : value;
+        const statusCandidate = (rawError && typeof rawError === "object"
             ? (rawError as Record<string, unknown>).status
                 ?? (rawError as Record<string, unknown>).http_status
                 ?? (rawError as Record<string, unknown>).code
-            : record.status;
+            : undefined) ?? record.status;
         const numericStatus = Number(statusCandidate);
         const status = Number.isInteger(numericStatus) && numericStatus >= 400 && numericStatus <= 599
             ? numericStatus
@@ -109,7 +111,7 @@ export function createSseJsonParser(): SseJsonParser {
             : {};
         if (eventIsError || record.type === "error"
             || hasMeaningfulError(record.error) || hasMeaningfulError(firstChoice.error)) {
-            setStreamError(value, eventIsError);
+            setStreamError(value);
             return;
         }
         out.push(value);
@@ -180,7 +182,7 @@ export function createSseJsonParser(): SseJsonParser {
             for (const record of records) {
                 if (eventIsError && !record) continue;
                 if (eventIsError && !tryParse(record).ok) {
-                    setStreamError(record, true);
+                    setStreamError(record);
                     break;
                 }
                 consumeRecord(record, out, eventIsError);
