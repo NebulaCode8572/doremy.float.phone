@@ -313,13 +313,18 @@ export function parseProviderStreamDelta(providerKind: LlmProviderKind, data: un
     return parseOpenAICompatibleStreamDelta(data);
 }
 
-function buildSamplingBody(preset: PresetConfig | null): Record<string, unknown> {
+function buildSamplingBody(preset: PresetConfig | null, config: ApiConfig): Record<string, unknown> {
     const enabled = resolveEnabledGenerationParameters(preset);
     const body: Record<string, unknown> = {};
-    if (enabled.has("temperature")) body.temperature = preset?.temperature ?? 0.8;
+    // DeepSeek Chat Completions defaults to thinking mode unless explicitly disabled.
+    // Its thinking mode ignores temperature/presence_penalty/frequency_penalty.
+    // Avoid sending misleading preset values; leave top_p intact because its behavior
+    // is model-specific and remains meaningful for some DeepSeek thinking models.
+    const deepSeekThinkingDefault = shouldEchoReasoningContent(config);
+    if (!deepSeekThinkingDefault && enabled.has("temperature")) body.temperature = preset?.temperature ?? 0.8;
     if (enabled.has("top_p")) body.top_p = preset?.top_p ?? 1.0;
-    if (enabled.has("frequency_penalty")) body.frequency_penalty = preset?.frequency_penalty ?? 0;
-    if (enabled.has("presence_penalty")) body.presence_penalty = preset?.presence_penalty ?? 0;
+    if (!deepSeekThinkingDefault && enabled.has("frequency_penalty")) body.frequency_penalty = preset?.frequency_penalty ?? 0;
+    if (!deepSeekThinkingDefault && enabled.has("presence_penalty")) body.presence_penalty = preset?.presence_penalty ?? 0;
     if (enabled.has("max_tokens") && preset?.openai_max_tokens && preset.openai_max_tokens > 0) {
         body.max_tokens = preset.openai_max_tokens;
     }
@@ -590,7 +595,7 @@ function buildOpenAICompatibleRequest(
             }
             return { role: message.role, content: openAIContent(message.content) };
         }),
-        ...buildSamplingBody(preset),
+        ...buildSamplingBody(preset, config),
     };
     if (
         options.maxTokens
