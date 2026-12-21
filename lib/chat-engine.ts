@@ -1646,8 +1646,10 @@ export async function sendLLMToolStreamRequest(
                     args: call.args,
                     thoughtSignature: call.thoughtSignature,
                 });
-                firedToolCallStarts.add(index);
-                await callbacks?.onToolCallStart?.({ id: call.id, name: call.name, index });
+                if (call.name) {
+                    firedToolCallStarts.add(index);
+                    await callbacks?.onToolCallStart?.({ id: call.id, name: call.name, index });
+                }
             }
             rawResponse = trimmed.slice(0, 65_536);
         }
