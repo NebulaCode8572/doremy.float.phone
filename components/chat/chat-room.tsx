@@ -2228,10 +2228,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // 卸载时清理挂起的流式预览 rAF 帧，防止切会话后回调残留触发 setState
     useEffect(() => {
         return () => {
-            if (streamParseFrameRef.current) cancelAnimationFrame(streamParseFrameRef.current);
+            if (streamPreviewTimerRef.current !== null) window.clearTimeout(streamPreviewTimerRef.current);
             if (offlineStreamFrameRef.current) cancelAnimationFrame(offlineStreamFrameRef.current);
             if (streamFollowRef.current) cancelAnimationFrame(streamFollowRef.current);
-            streamParseFrameRef.current = 0;
+            streamPreviewTimerRef.current = null;
             offlineStreamFrameRef.current = 0;
             streamFollowRef.current = 0;
         };
@@ -3438,13 +3438,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             queueStreamDelta(delta);
                         },
                         onTextPart: async () => {
-                            await drainStreamPlayback();
-                            if (streamParseFrameRef.current) {
-                                cancelAnimationFrame(streamParseFrameRef.current);
-                                streamParseFrameRef.current = 0;
-                            }
-                            resetStreamPlayback();
-                            setStreamPreview(null);
+                            // SSE 正文已完整到达：立即刷新最后一帧，但保留预览直到正式消息落库。
+                            flushStreamPlayback();
                         },
                     },
                     {
@@ -3454,6 +3449,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 );
                 if (!isCurrentGeneration()) return;
                 await processGroupParts(results, setMessages, generationGuard, roundReasoning, { instantReveal: isSessionStreamingEnabled(session, true) });
+                resetStreamPlayback();
+                setStreamPreview(null);
             } else {
                 let capturedReasoning: string | undefined;
                 const cr = await generateChatCompletion(
@@ -3482,6 +3479,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 );
                 if (!isCurrentGeneration()) return;
                 const result = await splitAndSaveAIMessages(flattenCompletionResult(cr), { ...generationGuard, reasoningText: capturedReasoning, instantReveal: isSessionStreamingEnabled(session, true) });
+                resetStreamPlayback();
+                setStreamPreview(null);
                 if (!isCurrentGeneration()) return;
                 scheduleFollowUp(session.id, 0, result.stateValues);
                 handleCallTrigger(result.triggerCall);
@@ -3499,10 +3498,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             // 旧请求可能在新请求接手后才结束，不能清掉新一轮正在播放的队列。
             if (isCurrentGeneration()) {
                 resetStreamPlayback();
-                if (streamParseFrameRef.current) {
-                    cancelAnimationFrame(streamParseFrameRef.current);
-                    streamParseFrameRef.current = 0;
-                }
+                setStreamPreview(null);
             }
             if (finishGenerationRun(session.id, generationRunId)) {
                 isGeneratingRef.current = false;
@@ -3773,15 +3769,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     },
                     onTextPart: async (text, senderInfo, options) => {
                         if (!isCurrentGeneration()) return;
-                        await drainStreamPlayback();
-                        // 本轮群聊内容经 onTextPart 落库后重置，供下一轮（工具轮）重新预览
-                        if (streamParseFrameRef.current) {
-                            cancelAnimationFrame(streamParseFrameRef.current);
-                            streamParseFrameRef.current = 0;
+                        flushStreamPlayback();
+                        if (!text.trim() || !senderInfo) {
+                            resetStreamPlayback();
+                            setStreamPreview(null);
+                            return;
                         }
-                        resetStreamPlayback();
-                        setStreamPreview(null);
-                        if (!text.trim() || !senderInfo) return;
                         const cleanedEditableText = cleanEditableAssistantText(text);
                         if (!cleanedEditableText) return;
                         const roundReasoning = pendingGroupReasoning;
@@ -3846,6 +3839,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             });
                             setMessages(prev => [...prev, msg]);
                         }
+                        // 正式群聊消息已提交到状态后再撤掉预览，避免预览与正式气泡之间闪空。
+                        resetStreamPlayback();
+                        setStreamPreview(null);
                     },
                     onToolNotice: (notice) => {
                         if (!isCurrentGeneration()) return;
@@ -3934,20 +3930,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     },
                     onTextPart: async (text, _senderInfo, options) => {
                         if (!isCurrentGeneration()) return;
-                        await drainStreamPlayback();
-                        // 本轮流式已结束且内容经 splitAndSaveAIMessages 落库：清掉预览、重置累积，
-                        // 供下一轮（工具轮）重新累积预览
-                        if (streamParseFrameRef.current) {
-                            cancelAnimationFrame(streamParseFrameRef.current);
-                            streamParseFrameRef.current = 0;
-                        }
-                        resetStreamPlayback();
-                        setStreamPreview(null);
+                        flushStreamPlayback();
                         if (text.trim()) {
                             const reasoningText = pendingReasoning;
                             pendingReasoning = undefined;
                             lastSendResult = await splitAndSaveAIMessages(text, { ...options, ...generationGuard, reasoningText, instantReveal: isSessionStreamingEnabled(session, true) });
                         }
+                        // 正式消息已落库后再撤掉预览，避免交接时出现空档。
+                        resetStreamPlayback();
+                        setStreamPreview(null);
                     },
                     onToolNotice: (notice) => {
                         if (!isCurrentGeneration()) return;
