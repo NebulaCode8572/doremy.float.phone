@@ -578,6 +578,8 @@ function pushChronologicalShortTermBlocks(params: {
             marker: `History [${item.historyIndex}]`,
             fromHistory: true,
             imageUrl,
+            // Preserve provider reasoning on the original assistant history turn.
+            reasoning: msg.role === "assistant" ? (msg.nativeToolReasoning ?? msg.reasoningText) : undefined,
         });
 
         if (msg.isRetracted) {
@@ -1045,6 +1047,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                 marker: `History [${distFromBottom}]`,
                 fromHistory: true,
                 imageUrl,
+                reasoning: msg.role === "assistant" ? (msg.nativeToolReasoning ?? msg.reasoningText) : undefined,
             });
 
             // Retracted: keep the original message above, then append a system notice
@@ -1084,11 +1087,15 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                finalPayload[finalPayload.length - 1].role === b.role &&
                finalPayload[finalPayload.length - 1]._debugMeta?._fromHistory === true &&
                !carriesNativeToolData &&
+               !b.reasoning &&
+               !finalPayload[finalPayload.length - 1].reasoning &&
                !finalPayload[finalPayload.length - 1].toolCalls?.length &&
                finalPayload[finalPayload.length - 1].role !== "tool")
             : (finalPayload.length > 0 &&
                finalPayload[finalPayload.length - 1].role === b.role &&
                !carriesNativeToolData &&
+               !b.reasoning &&
+               !finalPayload[finalPayload.length - 1].reasoning &&
                !finalPayload[finalPayload.length - 1].toolCalls?.length &&
                finalPayload[finalPayload.length - 1].role !== "tool");
 
@@ -1145,6 +1152,8 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
         const prev = finalPayload[i - 1];
         const canMerge = cur.role === prev.role
             && cur.role !== "tool"
+            && !cur.reasoning
+            && !prev.reasoning
             && !cur.toolCalls?.length
             && !prev.toolCalls?.length
             && typeof cur.content === "string"
@@ -1760,6 +1769,8 @@ function pushGroupChronologicalShortTermBlocks(params: {
             marker: `History [${item.historyIndex}]`,
             fromHistory: true,
             imageUrl,
+            // Preserve provider reasoning on the original assistant history turn.
+            reasoning: msg.role === "assistant" ? (msg.nativeToolReasoning ?? msg.reasoningText) : undefined,
         });
     });
 
@@ -2318,6 +2329,8 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
         const prev = finalPayload[i - 1];
         const canMerge = cur.role === prev.role
             && cur.role !== "tool"
+            && !cur.reasoning
+            && !prev.reasoning
             && !cur.toolCalls?.length
             && !prev.toolCalls?.length
             && typeof cur.content === "string"
