@@ -796,20 +796,29 @@ function parseSseEvents(buffer: string): { events: string[]; rest: string } {
 }
 
 function createStreamingTimestampStripper() {
-    const tailLength = 64;
+    // 只暂存「看起来像尚未收完的括号时间戳」的尾部，不再固定扣住 64 个正文字符。
+    // 普通正文会在当前 SSE 增量到达时立即交给 UI；完整时间戳由统一净化器剥除。
+    const partialTimestamp = /^[（(\[【]\s*\d{1,4}(?:[-/年]\d{0,2}(?:[-/月]\d{0,2}日?)?)?(?:[ T]\d{0,2}(?::\d{0,2}(?::\d{0,2})?)?)?(?:\s*[\w:+./-]*)?$/;
+    const maxPending = 64;
     let pending = "";
     return {
         push(text: string): string {
             pending += text;
-            if (pending.length <= tailLength) return "";
-            let emitEnd = pending.length - tailLength;
-            const nearbyParen = pending.lastIndexOf("(", emitEnd);
-            if (nearbyParen >= Math.max(0, emitEnd - tailLength)) {
-                emitEnd = nearbyParen;
+            const openers = ["（", "(", "[", "【"];
+            let lastOpen = -1;
+            for (const opener of openers) {
+                lastOpen = Math.max(lastOpen, pending.lastIndexOf(opener));
             }
-            if (emitEnd <= 0) return "";
-            const emit = pending.slice(0, emitEnd);
-            pending = pending.slice(emitEnd);
+            if (lastOpen >= 0) {
+                const candidate = pending.slice(lastOpen);
+                if (candidate.length <= maxPending && partialTimestamp.test(candidate)) {
+                    const emit = pending.slice(0, lastOpen);
+                    pending = candidate;
+                    return stripHallucinatedTimestamps(emit);
+                }
+            }
+            const emit = pending;
+            pending = "";
             return stripHallucinatedTimestamps(emit);
         },
         pendingLength(): number {
