@@ -821,7 +821,7 @@ function extractOpenAICompatibleText(data: {
 function parseOpenAIToolCall(value: unknown): LlmToolCall {
     const call = value as { id?: string; function?: { name?: string; arguments?: string } };
     const name = String(call.function?.name ?? "");
-    const argsText = String(call.function?.arguments ?? "{}");
+    const argsText = String(call.function?.arguments ?? "");
     return {
         id: String(call.id || `tool_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`),
         name,
@@ -872,7 +872,7 @@ function parseGeminiResponse(data: unknown): LlmParsedResponse {
             const call: LlmToolCall = {
                 id: `gemini_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
                 name: String(item.functionCall.name ?? ""),
-                args: objectArgs(item.functionCall.args),
+                ...(item.functionCall.args === undefined ? {} : { args: objectArgs(item.functionCall.args) }),
             };
             // Gemini 2.5+ 把 thoughtSignature 放在和 functionCall 同一个 part 里，必须保留，下一轮请求时回传
             if (item.thoughtSignature) call.thoughtSignature = item.thoughtSignature;
@@ -942,7 +942,7 @@ function parseAnthropicStreamDelta(data: unknown): LlmStreamDelta {
                 index: typeof d.index === "number" ? d.index : 0,
                 id: d.content_block.id,
                 name: d.content_block.name,
-                args: objectArgs(d.content_block.input ?? {}),
+                ...(d.content_block.input === undefined ? {} : { args: objectArgs(d.content_block.input) }),
             }],
         };
     }
@@ -990,7 +990,7 @@ function parseGeminiStreamDelta(data: unknown): LlmStreamDelta {
 }
 
 function parseStrictArgs(value: string): Record<string, unknown> {
-    if (!value.trim()) return {};
+    if (!value.trim()) throw new Error("工具参数缺失，不能默认使用空对象。");
     const parsed = JSON.parse(value) as unknown;
     return objectArgs(parsed);
 }
