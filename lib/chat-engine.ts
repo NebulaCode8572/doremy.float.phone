@@ -1056,7 +1056,7 @@ export async function sendLLMStreamRequest(
                 rawOutput,
                 "",
                 "[流式诊断]",
-                "diagnostic-build=stream-probe-2026-12-20-b",
+                "diagnostic-build=stream-probe-2026-12-21-c",
                 `provider=${request.providerKind}; content-type=${diagnostics.contentType}`,
                 `duration=${diagnostics.durationMs}ms; first-byte=${diagnostics.firstByteMs ?? "n/a"}ms; first-event=${diagnostics.firstEventMs ?? "n/a"}ms`,
                 `first-text=${diagnostics.firstTextMs ?? "n/a"}ms; first-callback=${diagnostics.firstCallbackMs ?? "n/a"}ms`,
