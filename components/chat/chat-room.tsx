@@ -1168,6 +1168,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const streamAccumRef = useRef(""); // 已按节奏播放到屏幕的文本
     const streamIncomingRef = useRef(""); // 模型完整增量缓冲，不参与最终内容拼接
     const streamPlaybackIndexRef = useRef(0);
+    const streamPlaybackPauseUntilRef = useRef(0);
     const streamPlaybackTimerRef = useRef<number | null>(null);
     const offlineStreamAccumRef = useRef("");
 
@@ -1180,12 +1181,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         streamAccumRef.current = "";
         streamIncomingRef.current = "";
         streamPlaybackIndexRef.current = 0;
+        streamPlaybackPauseUntilRef.current = 0;
     };
     const queueStreamDelta = (delta: string) => {
         if (!delta) return;
         streamIncomingRef.current += delta;
         if (streamPlaybackTimerRef.current !== null) return;
         streamPlaybackTimerRef.current = window.setInterval(() => {
+            if (Date.now() < streamPlaybackPauseUntilRef.current) return;
             const chars = Array.from(streamIncomingRef.current);
             if (streamPlaybackIndexRef.current >= chars.length) {
                 if (streamPlaybackTimerRef.current !== null) {
@@ -1197,6 +1200,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             // 约 35 个 Unicode 字符/秒，中文、emoji 不会被按 UTF-16 半个字符切开。
             streamPlaybackIndexRef.current += 1;
             streamAccumRef.current = chars.slice(0, streamPlaybackIndexRef.current).join("");
+            // 段落边界之间留出短暂停顿，避免新气泡紧贴着上一条瞬间冒出。
+            if (streamAccumRef.current.endsWith("\\n\\n")) {
+                streamPlaybackPauseUntilRef.current = Date.now() + 450;
+            }
             if (session.isGroup) {
                 const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
                 const rawParts = parseGroupChatResponse(streamAccumRef.current, nameToId);
