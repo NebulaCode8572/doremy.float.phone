@@ -562,19 +562,24 @@ function buildOpenAICompatibleRequest(
                     content: message.content,
                 };
             }
-            if (message.role === "assistant" && message.toolCalls?.length) {
+            if (message.role === "assistant") {
                 const assistantMessage: Record<string, unknown> = {
                     role: "assistant",
-                    content: message.content || null,
-                    tool_calls: message.toolCalls.map((call) => ({
+                    content: message.toolCalls?.length ? (message.content || null) : openAIContent(message.content),
+                };
+                if (message.toolCalls?.length) {
+                    assistantMessage.tool_calls = message.toolCalls.map((call) => ({
                         id: call.id,
                         type: "function",
                         function: {
                             name: call.name,
                             arguments: JSON.stringify(call.args),
                         },
-                    })),
-                };
+                    }));
+                }
+                // DeepSeek thinking mode requires reasoning_content to be replayed
+                // on every prior assistant turn whenever tools are present, not only
+                // on assistant messages that themselves contain tool_calls.
                 if (message.reasoning && shouldEchoReasoningContent(config)) {
                     assistantMessage.reasoning_content = message.reasoning;
                 }
