@@ -787,7 +787,8 @@ function attachExternalAbort(internal: AbortController, external?: AbortSignal):
 }
 
 function parseSseEvents(buffer: string): { events: string[]; rest: string } {
-    const normalized = buffer.replace(/\r\n/g, "\n");
+    // 支持 SSE 规范允许的 CRLF、LF、CR 三种换行；保留块尾单独的 CR，等待下一次读取确认是否为 CRLF。
+    const normalized = buffer.replace(/\r\n/g, "\n").replace(/\r(?!$)/g, "\n");
     const parts = normalized.split("\n\n");
     return {
         events: parts.slice(0, -1),
@@ -798,7 +799,7 @@ function parseSseEvents(buffer: string): { events: string[]; rest: string } {
 function createStreamingTimestampStripper() {
     // 只暂存「看起来像尚未收完的括号时间戳」的尾部，不再固定扣住 64 个正文字符。
     // 普通正文会在当前 SSE 增量到达时立即交给 UI；完整时间戳由统一净化器剥除。
-    const partialTimestamp = /^[（(\[【]\s*\d{1,4}(?:[-/年]\d{0,2}(?:[-/月]\d{0,2}日?)?)?(?:[ T]\d{0,2}(?::\d{0,2}(?::\d{0,2})?)?)?(?:\s*[\w:+./-]*)?$/;
+    const partialTimestamp = /^[（(\[【]\s*\d{1,4}(?:[-/年]\d{0,2}(?:[-/月]\d{0,2}日?)?)?(?:[ T]\d{0,2}(?::\d{0,2}(?::\d{0,2})?)?)?(?:\s*[^)）\]】\r\n]*)?$/;
     const maxPending = 64;
     let pending = "";
     return {
