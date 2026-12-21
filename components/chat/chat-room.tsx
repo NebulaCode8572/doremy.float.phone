@@ -2564,7 +2564,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         roundReasoning?: string,
         // 流式生成已让用户看着内容长出来了：落库改为立即放出，跳过 800ms 模拟打字节奏，
         // 否则预览流完一遍后消息又逐条「重播」一遍，观感像两次流式
-        revealOptions?: { instantReveal?: boolean },
+        revealOptions?: { instantReveal?: boolean; responseBatchId?: string },
     ) => {
         throwIfGenerationStopped(guard);
         const responseRoundId = createResponseRoundId();
@@ -2591,7 +2591,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             // 被踢出或禁言中的角色本轮不再发声
             if (!(session.participantIds || []).includes(r.characterId)) continue;
             if (isGroupMuted(session, r.characterId)) continue;
-            const responseBatchId = createResponseBatchId();
+            const responseBatchId = revealOptions?.responseBatchId || createResponseBatchId();
             const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(r.responseText, await getCurrentStateForCharacter(r.characterId));
             const parts = stripInvalidStickerParts(rawParts, r.characterId);
             let attachedState = false;
@@ -3878,8 +3878,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
                         const visibleResults = parseGroupChatResponse(content, nameToId)
                             .filter(item => item.responseText.trim());
+                        const responseBatchId = createResponseBatchId();
                         if (visibleResults.length > 0) {
-                            await processGroupParts(visibleResults, setMessages, generationGuard, reasoning, { instantReveal: streamPreviewShownRef.current });
+                            await processGroupParts(visibleResults, setMessages, generationGuard, reasoning, {
+                                instantReveal: streamPreviewShownRef.current,
+                                responseBatchId,
+                            });
                         }
 
                         throwIfGenerationStopped(generationGuard);
@@ -3891,6 +3895,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             sessionId: session.id,
                             role: "assistant",
                             content: "",
+                            responseBatchId,
                             rawResponseText: rawContent,
                             nativeToolCalls: toolCalls,
                             nativeToolReasoning: reasoning,
@@ -3968,14 +3973,21 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         // isn't dropped and blank-line-separated text becomes separate
                         // bubbles. The native tool-call metadata then rides on a separate
                         // empty carrier message — mirroring the group-chat path above.
+                        const responseBatchId = createResponseBatchId();
                         if (content.trim()) {
-                            await splitAndSaveAIMessages(content, { ...generationGuard, reasoningText: reasoning, instantReveal: streamPreviewShownRef.current });
+                            await splitAndSaveAIMessages(content, {
+                                ...generationGuard,
+                                responseBatchId,
+                                reasoningText: reasoning,
+                                instantReveal: streamPreviewShownRef.current,
+                            });
                         }
                         if (!isCurrentGeneration()) return;
                         const carrier = pushChatMessage({
                             sessionId: session.id,
                             role: "assistant",
                             content: "",
+                            responseBatchId,
                             rawResponseText: rawContent,
                             nativeToolCalls: toolCalls,
                             nativeToolReasoning: reasoning,
