@@ -1414,11 +1414,15 @@ function finalizeStreamToolCalls(drafts: Map<number, StreamToolCallDraft>): { ca
         if (!draft.name) continue;
         let args: unknown = draft.args;
         if (args == null) {
+            // 没有收到任何参数片段时不能默认补成 {}：这可能是连接中断留下的半个工具调用。
+            if (!draft.argsText.trim()) {
+                truncatedNames.push(draft.name);
+                continue;
+            }
             try {
-                args = JSON.parse(draft.argsText || "{}") as unknown;
+                args = JSON.parse(draft.argsText) as unknown;
             } catch {
-                // 参数 JSON 残缺：模型被输出上限/连接中断掐断在调用中途。
-                // 不再抛错杀掉整轮（症状：Unterminated string）——丢弃该调用并记录，交调用方提示重试/分段
+                // 参数 JSON 残缺：禁止将该调用交给工具执行。
                 truncatedNames.push(draft.name);
                 continue;
             }
@@ -1725,6 +1729,13 @@ export async function sendLLMToolStreamRequest(
             rawResponse: logEntryRaw,
             reasoning: reasoning || undefined,
         });
+
+        // 一轮中只要有一个工具调用参数不完整，就整批拒绝，避免其他调用先产生副作用。
+        if (truncatedNames.length > 0) {
+            throw new ChatEngineError(
+                `原生工具调用参数不完整，已阻止执行：${truncatedNames.join("、")}。请重试本轮。`,
+            );
+        }
 
         if (!content && toolCalls.length === 0 && truncatedNames.length === 0) {
             throw new ChatEngineError("原生动作流式响应没有解析到文本或动作。");
