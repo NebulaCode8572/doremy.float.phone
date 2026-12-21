@@ -16,12 +16,15 @@ export type SseJsonParser = {
     isDone: () => boolean;
     /** 上游在 HTTP 200 SSE 流内发送的明确错误帧。 */
     getError: () => { message: string; status?: number } | null;
+    /** Provider 的结束原因（例如 stop / length / max_tokens / MAX_TOKENS）。 */
+    getFinishReason: () => string | null;
 };
 
 export function createSseJsonParser(): SseJsonParser {
     let carry = "";
     let done = false;
     let streamError: { message: string; status?: number } | null = null;
+    let finishReason: string | null = null;
 
     const hasMeaningfulError = (value: unknown, depth = 0): boolean => {
         if (value == null || value === false || value === "" || value === 0) return false;
@@ -89,6 +92,11 @@ export function createSseJsonParser(): SseJsonParser {
         if (!value || typeof value !== "object") return false;
         const payload = value as Record<string, unknown>;
         if (payload.type === "message_stop") return true;
+        // Anthropic 在 message_delta.delta.stop_reason 中给出 max_tokens / end_turn 等原因。
+        if (payload.type === "message_delta" && payload.delta && typeof payload.delta === "object") {
+            const stopReason = (payload.delta as Record<string, unknown>).stop_reason;
+            if (typeof stopReason === "string" && stopReason) return true;
+        }
         const choices = Array.isArray(payload.choices) ? payload.choices : [];
         if (choices.some((choice) => {
             if (!choice || typeof choice !== "object") return false;
@@ -99,6 +107,21 @@ export function createSseJsonParser(): SseJsonParser {
             if (!candidate || typeof candidate !== "object") return false;
             return Boolean((candidate as Record<string, unknown>).finishReason);
         });
+    };
+
+    const payloadFinishReason = (value: unknown): string | null => {
+        if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+        const record = value as Record<string, unknown>;
+        const choices = Array.isArray(record.choices) ? record.choices : [];
+        const choice = choices[0] && typeof choices[0] === "object" ? choices[0] as Record<string, unknown> : {};
+        if (typeof choice.finish_reason === "string" && choice.finish_reason) return choice.finish_reason;
+        const candidates = Array.isArray(record.candidates) ? record.candidates : [];
+        const candidate = candidates[0] && typeof candidates[0] === "object" ? candidates[0] as Record<string, unknown> : {};
+        if (typeof candidate.finishReason === "string" && candidate.finishReason) return candidate.finishReason;
+        const delta = record.delta && typeof record.delta === "object" ? record.delta as Record<string, unknown> : {};
+        if (typeof delta.stop_reason === "string" && delta.stop_reason) return delta.stop_reason;
+        if (typeof record.stop_reason === "string" && record.stop_reason) return record.stop_reason;
+        return null;
     };
 
     const emitParsed = (value: unknown, out: unknown[], eventIsError = false): void => {
@@ -115,6 +138,7 @@ export function createSseJsonParser(): SseJsonParser {
             return;
         }
         out.push(value);
+        if (payloadFinishReason(value)) finishReason = payloadFinishReason(value);
         if (isTerminalPayload(value)) done = true;
     };
 
@@ -201,5 +225,6 @@ export function createSseJsonParser(): SseJsonParser {
         },
         isDone: () => done,
         getError: () => streamError,
+        getFinishReason: () => finishReason,
     };
 }
