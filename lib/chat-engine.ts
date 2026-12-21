@@ -868,7 +868,9 @@ function validateStreamContentLength(response: Response, bodyBytes: number): voi
     const declaredLength = response.headers.get("content-length");
     const contentEncoding = response.headers.get("content-encoding");
     // Fetch 可能自动解压压缩响应；这种情况下不能拿解码后的字节数比较传输长度。
-    if (!declaredLength || (contentEncoding && contentEncoding.toLowerCase() !== "identity")) return;
+    // 跨域响应可能隐藏 Content-Encoding；不能确认传输长度与读取长度采用同一压缩口径时不做推断。
+    if (response.type === "cors" || response.type === "opaque" || response.type === "opaqueredirect"
+        || !declaredLength || (contentEncoding && contentEncoding.toLowerCase() !== "identity")) return;
     const expected = Number(declaredLength);
     if (!Number.isSafeInteger(expected) || expected < 0 || expected === bodyBytes) return;
     throw new ChatEngineError(
