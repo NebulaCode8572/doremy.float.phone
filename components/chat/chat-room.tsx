@@ -3519,6 +3519,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             });
             setMessages(prev => [...prev, errorMsg]);
         } finally {
+            resetStreamPlayback();
+            if (streamParseFrameRef.current) {
+                cancelAnimationFrame(streamParseFrameRef.current);
+                streamParseFrameRef.current = 0;
+            }
             if (finishGenerationRun(session.id, generationRunId)) {
                 isGeneratingRef.current = false;
                 setIsGenerating(false);
@@ -4065,6 +4070,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             });
             setMessages(prev => [...prev, errorMsg]);
         } finally {
+            resetStreamPlayback();
+            if (streamParseFrameRef.current) {
+                cancelAnimationFrame(streamParseFrameRef.current);
+                streamParseFrameRef.current = 0;
+            }
             if (finishGenerationRun(session.id, generationRunId)) {
                 isGeneratingRef.current = false;
                 setIsGenerating(false);
