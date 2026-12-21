@@ -913,7 +913,8 @@ function parseOpenAICompatibleStreamDelta(data: unknown): LlmStreamDelta {
         ? delta.tool_calls.map((value, fallbackIndex) => {
             const item = value as { index?: number; id?: string; function?: { name?: string; arguments?: string } };
             return {
-                index: typeof item.index === "number" ? item.index : fallbackIndex,
+                // OpenAI 的 index 是跨 chunk 稳定身份；缺失时不能用本 chunk 的数组位置冒充。
+                index: typeof item.index === "number" && Number.isInteger(item.index) && item.index >= 0 ? item.index : -1,
                 id: item.id,
                 name: item.function?.name,
                 argsText: item.function?.arguments,
@@ -939,7 +940,8 @@ function parseAnthropicStreamDelta(data: unknown): LlmStreamDelta {
             content: "",
             reasoning: "",
             toolCallDeltas: [{
-                index: typeof d.index === "number" ? d.index : 0,
+                // Anthropic content block index 必须存在，缺失时交由汇总层拒绝该批调用。
+                index: typeof d.index === "number" && Number.isInteger(d.index) && d.index >= 0 ? d.index : -1,
                 id: d.content_block.id,
                 name: d.content_block.name,
                 ...(d.content_block.input === undefined ? {} : { args: objectArgs(d.content_block.input) }),
@@ -952,7 +954,8 @@ function parseAnthropicStreamDelta(data: unknown): LlmStreamDelta {
             content: "",
             reasoning: "",
             toolCallDeltas: [{
-                index: typeof d.index === "number" ? d.index : 0,
+                // Anthropic content block index 必须存在，缺失时交由汇总层拒绝该批调用。
+                index: typeof d.index === "number" && Number.isInteger(d.index) && d.index >= 0 ? d.index : -1,
                 argsText: d.delta.partial_json ?? "",
             }],
         };
@@ -975,7 +978,8 @@ function parseGeminiStreamDelta(data: unknown): LlmStreamDelta {
         if (item.functionCall) {
             const delta: LlmToolCallDelta = {
                 index: toolCallDeltas.length,
-                id: `gemini_${Date.now()}_${toolCallDeltas.length}`,
+                // Gemini 没有提供 tool-call ID；为每个完整 functionCall 生成独立身份。
+                id: `gemini_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
                 name: String(item.functionCall.name ?? ""),
                 args: objectArgs(item.functionCall.args),
             };
