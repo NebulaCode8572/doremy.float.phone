@@ -940,7 +940,7 @@ async function readSseStream(
         }
     };
 
-    while (true) {
+    streamReadLoop: while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         readChunks += 1;
@@ -951,6 +951,11 @@ async function readSseStream(
         buffer = parsed.rest;
         for (const eventText of parsed.events) {
             await handleEvent(eventText);
+            if (sseParser.isDone()) {
+                // 与 SullyOS 一样：上游已明确结束时立即释放连接，不等待代理关闭 HTTP socket。
+                try { await reader.cancel(); } catch { /* 已收到完整终止标记 */ }
+                break streamReadLoop;
+            }
         }
     }
     buffer += decoder.decode();
@@ -1414,7 +1419,7 @@ export async function sendLLMToolStreamRequest(
                     }
             }
         };
-        while (true) {
+        nativeToolReadLoop: while (true) {
             const { value, done } = await reader.read();
             if (done) break;
             readChunks += 1;
@@ -1429,6 +1434,10 @@ export async function sendLLMToolStreamRequest(
                 if (rawResponse.length < 65_536) rawResponse += `${event}\n`;
                 for (const data of sseParser.pushEvent(event)) {
                     await handleParsedDelta(data);
+                }
+                if (sseParser.isDone()) {
+                    try { await reader.cancel(); } catch { /* 已收到完整终止标记 */ }
+                    break nativeToolReadLoop;
                 }
             }
         }
