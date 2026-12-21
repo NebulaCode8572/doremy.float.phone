@@ -864,6 +864,18 @@ function emptyResponseDetails(data: unknown): {
     return { finishReason, blockReason, safetyRatings, message };
 }
 
+function validateStreamContentLength(response: Response, bodyBytes: number): void {
+    const declaredLength = response.headers.get("content-length");
+    const contentEncoding = response.headers.get("content-encoding");
+    // Fetch 可能自动解压压缩响应；这种情况下不能拿解码后的字节数比较传输长度。
+    if (!declaredLength || (contentEncoding && contentEncoding.toLowerCase() !== "identity")) return;
+    const expected = Number(declaredLength);
+    if (!Number.isSafeInteger(expected) || expected < 0 || expected === bodyBytes) return;
+    throw new ChatEngineError(
+        `流式响应长度不完整：声明 ${expected} bytes，实际读取 ${bodyBytes} bytes。为避免把截断内容当成完整回复，已停止保存。`,
+    );
+}
+
 async function readSseStream(
     response: Response,
     providerKind: ChatCompletionStreamResult["providerKind"],
@@ -889,6 +901,7 @@ async function readSseStream(
         heldTailChars: number;
         contentType: string;
         streamMode: "undecided" | "sse" | "raw";
+        completionStatus: "terminal-marker" | "json-complete" | "eof-unconfirmed";
     };
 }> {
     const streamStartedAt = performance.now();
@@ -1017,6 +1030,10 @@ async function readSseStream(
         }
     }
 
+    if (streamMode !== "sse" || !sseParser.isDone()) {
+        validateStreamContentLength(response, bodyBytes);
+    }
+
     if (streamMode === "raw") {
         const trimmed = rawFallbackBody.trim();
         if (!trimmed) {
@@ -1095,6 +1112,9 @@ async function readSseStream(
             heldTailChars,
             contentType: responseContentType || "unknown",
             streamMode,
+            completionStatus: streamMode === "raw"
+                ? "json-complete"
+                : sseParser.isDone() ? "terminal-marker" : "eof-unconfirmed",
         },
     };
 }
@@ -1590,6 +1610,10 @@ export async function sendLLMToolStreamRequest(
             }
         }
 
+        if (streamMode !== "sse" || !sseParser.isDone()) {
+            validateStreamContentLength(response, bodyBytes);
+        }
+
         if (streamMode === "raw") {
             const trimmed = rawFallbackBody.replace(/^\uFEFF/, "").trim();
             if (!trimmed) {
@@ -1686,6 +1710,9 @@ export async function sendLLMToolStreamRequest(
             heldTailChars,
             contentType: responseContentType || "unknown",
             streamMode,
+            completionStatus: streamMode === "raw"
+                ? "json-complete"
+                : sseParser.isDone() ? "terminal-marker" : "eof-unconfirmed",
         };
         const logEntryRaw = JSON.stringify({ content, reasoning, toolCalls, diagnostics, raw: rawResponse });
         pushApiLog({
