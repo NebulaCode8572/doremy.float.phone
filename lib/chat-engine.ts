@@ -1407,6 +1407,31 @@ function mergeToolCallDelta(drafts: Map<number, StreamToolCallDraft>, delta: Llm
     });
 }
 
+function extractToolResponseFinishReason(value: unknown): string | null {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const record = value as Record<string, unknown>;
+    const choices = Array.isArray(record.choices) ? record.choices : [];
+    const choice = choices[0] && typeof choices[0] === "object" ? choices[0] as Record<string, unknown> : {};
+    if (typeof choice.finish_reason === "string" && choice.finish_reason) return choice.finish_reason;
+    const candidates = Array.isArray(record.candidates) ? record.candidates : [];
+    const candidate = candidates[0] && typeof candidates[0] === "object" ? candidates[0] as Record<string, unknown> : {};
+    if (typeof candidate.finishReason === "string" && candidate.finishReason) return candidate.finishReason;
+    const delta = record.delta && typeof record.delta === "object" ? record.delta as Record<string, unknown> : {};
+    if (typeof delta.stop_reason === "string" && delta.stop_reason) return delta.stop_reason;
+    if (typeof record.stop_reason === "string" && record.stop_reason) return record.stop_reason;
+    return null;
+}
+
+function isOutputLimitFinishReason(reason: string | null): boolean {
+    const normalized = (reason || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+    return normalized === "length"
+        || normalized === "max_tokens"
+        || normalized === "max_output_tokens"
+        || normalized === "max_tokens_reached"
+        || normalized === "token_limit"
+        || normalized === "max_token";
+}
+
 function finalizeStreamToolCalls(
     drafts: Map<number, StreamToolCallDraft>,
     toolDefinitions: LlmToolDefinition[],
@@ -1520,6 +1545,7 @@ export async function sendLLMToolStreamRequest(
         let buffer = "";
         let streamMode: "undecided" | "sse" | "raw" = "undecided";
         let rawFallbackBody = "";
+        let rawFinishReason: string | null = null;
         const responseContentType = response.headers.get("content-type") || "";
         // 容错解析：中转把超长工具参数 JSON 行切开时做碎片重组。
         const sseParser = createSseJsonParser();
@@ -1667,6 +1693,7 @@ export async function sendLLMToolStreamRequest(
             }
 
             // 非流式回退：复用供应商正式响应解析器，保留 reasoning 与原生工具调用。
+            rawFinishReason = extractToolResponseFinishReason(payload);
             const parsed = parseProviderResponse(request.providerKind, payload);
             if (parsed.reasoning) {
                 reasoning += parsed.reasoning;
@@ -1714,8 +1741,10 @@ export async function sendLLMToolStreamRequest(
             ...m,
             content: typeof m.content === "string" ? m.content : "[vision: 含图片的多模态消息]",
         }));
+        const finishReason = streamMode === "raw" ? rawFinishReason : sseParser.getFinishReason();
         const { calls: toolCalls, truncatedNames } = finalizeStreamToolCalls(toolDrafts, tools);
         const diagnostics = {
+            finishReason: finishReason || undefined,
             durationMs: Math.round(performance.now() - streamStartedAt),
             firstByteMs,
             firstEventMs,
@@ -1745,6 +1774,13 @@ export async function sendLLMToolStreamRequest(
             rawResponse: logEntryRaw,
             reasoning: reasoning || undefined,
         });
+
+        // 输出上限导致的工具调用即使 JSON 恰好完整，也可能只是模型未完成的参数前缀；禁止执行。
+        if (toolDrafts.size > 0 && isOutputLimitFinishReason(finishReason)) {
+            throw new ChatEngineError(
+                `模型在完成工具参数前达到输出上限（finish reason: ${finishReason}），已阻止执行工具。请提高输出上限或缩短上下文后重试。`,
+            );
+        }
 
         // 一轮中只要有一个工具调用参数不完整，就整批拒绝，避免其他调用先产生副作用。
         if (truncatedNames.length > 0) {
