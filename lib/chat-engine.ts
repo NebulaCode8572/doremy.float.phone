@@ -958,12 +958,14 @@ async function readSseStream(
             }
         }
     }
-    buffer += decoder.decode();
-    if (buffer.trim()) {
-        await handleEvent(buffer);
-    }
-    for (const parsed of sseParser.flush()) {
-        await handleParsed(parsed);
+    if (!sseParser.isDone()) {
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+            await handleEvent(buffer);
+        }
+        for (const parsed of sseParser.flush()) {
+            await handleParsed(parsed);
+        }
     }
     const heldTailChars = contentStripper.pendingLength();
     const finalContent = contentStripper.flush();
@@ -1442,14 +1444,16 @@ export async function sendLLMToolStreamRequest(
             }
         }
 
-        if (buffer.trim()) {
-            if (rawResponse.length < 65_536) rawResponse += buffer.trim();
-            for (const data of sseParser.pushEvent(buffer)) {
+        if (!sseParser.isDone()) {
+            if (buffer.trim()) {
+                if (rawResponse.length < 65_536) rawResponse += buffer.trim();
+                for (const data of sseParser.pushEvent(buffer)) {
+                    await handleParsedDelta(data);
+                }
+            }
+            for (const data of sseParser.flush()) {
                 await handleParsedDelta(data);
             }
-        }
-        for (const data of sseParser.flush()) {
-            await handleParsedDelta(data);
         }
         const heldTailChars = contentStripper.pendingLength();
         const finalContent = contentStripper.flush();
