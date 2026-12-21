@@ -332,10 +332,10 @@ function describeEmptyLLMResponse(
 export function stripHallucinatedTimestamps(text: string): string {
     return text
         // 模型可能照抄聊天历史中的时间标记：兼容圆括号、方括号和中文方头括号。
-        .replace(/[（(\\[【]\\s*\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?(?:\\s*[^)）\\]】]*)?[)）\\]】]\\s*/g, "")
+        .replace(/[（(\[【]\s*\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:\s*[^)）\]】]*)?[)）\]】]\s*/g, "")
         // 兼容被单独放在行首的 ISO 日期时间，不碰正文中正常提到的日期。
-        .replace(/^\\s*\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:\\.\\d+)?(?:Z|[+-]\\d{2}:?\\d{2})?\\s*$/gm, "")
-        .replace(/\\(system\\s*time\\s*[:：][^)]*\\)\\s*/gi, "");
+        .replace(/^\s*\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\s*$/gm, "")
+        .replace(/\(system\s*time\s*[:：][^)]*\)\s*/gi, "");
 }
 
 function stripReasoningMarkup(text: string): string {
