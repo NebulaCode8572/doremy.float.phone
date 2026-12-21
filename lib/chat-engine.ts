@@ -796,6 +796,13 @@ function parseSseEvents(buffer: string): { events: string[]; rest: string } {
     };
 }
 
+function throwIfSseStreamError(parser: ReturnType<typeof createSseJsonParser>): void {
+    const streamError = parser.getError();
+    if (!streamError) return;
+    const prefix = streamError.status ? `API Stream Error ${streamError.status}` : "API Stream Error";
+    throw new ChatEngineError(`${prefix}: ${streamError.message}`);
+}
+
 function createStreamingTimestampStripper() {
     // 只暂存「看起来像尚未收完的括号时间戳」的尾部，不再固定扣住 64 个正文字符。
     // 普通正文会在当前 SSE 增量到达时立即交给 UI；完整时间戳由统一净化器剥除。
@@ -938,6 +945,7 @@ async function readSseStream(
         for (const parsed of sseParser.pushEvent(eventText)) {
             await handleParsed(parsed);
         }
+        throwIfSseStreamError(sseParser);
     };
 
     streamReadLoop: while (true) {
@@ -1437,6 +1445,7 @@ export async function sendLLMToolStreamRequest(
                 for (const data of sseParser.pushEvent(event)) {
                     await handleParsedDelta(data);
                 }
+                throwIfSseStreamError(sseParser);
                 if (sseParser.isDone()) {
                     try { await reader.cancel(); } catch { /* 已收到完整终止标记 */ }
                     break nativeToolReadLoop;
