@@ -3492,7 +3492,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                 setStreamPreview({ texts: splitStreamPreviewSegments(cleanStreamText(streamAccumRef.current, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })) });
                             });
                         },
-                        onTextPart: () => {
+                        onTextPart: async () => {
+                            await drainStreamPlayback();
                             if (streamParseFrameRef.current) {
                                 cancelAnimationFrame(streamParseFrameRef.current);
                                 streamParseFrameRef.current = 0;
@@ -3771,7 +3772,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setIsGenerating(true);
         setPendingGenerate(false);
         setGenerationLock(session.id);
-        streamAccumRef.current = "";
+        resetStreamPlayback();
         setStreamPreview(null);
         try {
             const latestMessages = await loadChatMessagesAsync(session.id);
