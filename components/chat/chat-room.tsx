@@ -3467,13 +3467,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             queueStreamDelta(delta);
                         },
                         onTextPart: async () => {
-                            await drainStreamPlayback();
-                            if (streamParseFrameRef.current) {
-                                cancelAnimationFrame(streamParseFrameRef.current);
-                                streamParseFrameRef.current = 0;
-                            }
-                            resetStreamPlayback();
-                            setStreamPreview(null);
+                            // SSE 正文已完整到达：刷新最后一帧，正式消息保存后再交接。
+                            flushStreamPlayback();
                         },
                     },
                 );
@@ -4021,10 +4016,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             // 旧请求可能在新请求接手后才结束，不能清掉新一轮正在播放的队列。
             if (isCurrentGeneration()) {
                 resetStreamPlayback();
-                if (streamParseFrameRef.current) {
-                    cancelAnimationFrame(streamParseFrameRef.current);
-                    streamParseFrameRef.current = 0;
-                }
+                setStreamPreview(null);
             }
             if (finishGenerationRun(session.id, generationRunId)) {
                 isGeneratingRef.current = false;
