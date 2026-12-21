@@ -1476,49 +1476,46 @@ export async function sendLLMToolStreamRequest(
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
-        // 容错解析：中转把超长工具参数 JSON 行切开时做碎片重组，
-        // 不再因单行 JSON Parse error 杀掉整条流（写 APP 大参数时高发）
+        let streamMode: "undecided" | "sse" | "raw" = "undecided";
+        let rawFallbackBody = "";
+        const responseContentType = response.headers.get("content-type") || "";
+        // 容错解析：中转把超长工具参数 JSON 行切开时做碎片重组。
         const sseParser = createSseJsonParser();
         const handleParsedDelta = async (data: unknown) => {
-            {
-                    parsedPayloads += 1;
-                    const delta = parseProviderStreamDelta(request.providerKind, data);
-                    if (delta.reasoning) {
-                        reasoning += delta.reasoning;
-                        await callbacks?.onReasoningDelta?.(delta.reasoning);
-                    }
-                    if (delta.content) {
-                        textDeltas += 1;
-                        if (firstTextMs === null) firstTextMs = Math.round(performance.now() - streamStartedAt);
-                        const cleanDelta = contentStripper.push(delta.content);
-                        if (cleanDelta) {
-                            content += cleanDelta;
-                            callbackDeltas += 1;
-                            callbackChars += cleanDelta.length;
-                            if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
-                            emitChatPluginEvent("llm.streamChunk", { chunk: cleanDelta, sessionId: options?.debugSessionId, purpose: pluginPurpose });
-                            await callbacks?.onDelta?.(cleanDelta);
+            parsedPayloads += 1;
+            const delta = parseProviderStreamDelta(request.providerKind, data);
+            if (delta.reasoning) {
+                reasoning += delta.reasoning;
+                await callbacks?.onReasoningDelta?.(delta.reasoning);
+            }
+            if (delta.content) {
+                textDeltas += 1;
+                if (firstTextMs === null) firstTextMs = Math.round(performance.now() - streamStartedAt);
+                content += delta.content;
+                callbackDeltas += 1;
+                callbackChars += delta.content.length;
+                if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
+                emitChatPluginEvent("llm.streamChunk", { chunk: delta.content, sessionId: options?.debugSessionId, purpose: pluginPurpose });
+                await callbacks?.onDelta?.(delta.content);
+            }
+            for (const toolDelta of delta.toolCallDeltas || []) {
+                toolDeltas += 1;
+                mergeToolCallDelta(toolDrafts, toolDelta);
+                if (!firedToolCallStarts.has(toolDelta.index)) {
+                    const draft = toolDrafts.get(toolDelta.index);
+                    if (draft?.name) {
+                        firedToolCallStarts.add(toolDelta.index);
+                        if (!draft.id) {
+                            draft.id = "tool_" + Date.now() + "_" + toolDelta.index;
+                            toolDrafts.set(toolDelta.index, draft);
                         }
+                        await callbacks?.onToolCallStart?.({
+                            id: draft.id,
+                            name: draft.name,
+                            index: toolDelta.index,
+                        });
                     }
-                    for (const toolDelta of delta.toolCallDeltas || []) {
-                        toolDeltas += 1;
-                        mergeToolCallDelta(toolDrafts, toolDelta);
-                        if (!firedToolCallStarts.has(toolDelta.index)) {
-                            const draft = toolDrafts.get(toolDelta.index);
-                            if (draft?.name) {
-                                firedToolCallStarts.add(toolDelta.index);
-                                if (!draft.id) {
-                                    draft.id = `tool_${Date.now()}_${toolDelta.index}`;
-                                    toolDrafts.set(toolDelta.index, draft);
-                                }
-                                await callbacks?.onToolCallStart?.({
-                                    id: draft.id,
-                                    name: draft.name,
-                                    index: toolDelta.index,
-                                });
-                            }
-                        }
-                    }
+                }
             }
         };
         nativeToolReadLoop: while (true) {
@@ -1527,34 +1524,132 @@ export async function sendLLMToolStreamRequest(
             readChunks += 1;
             bodyBytes += value?.byteLength ?? 0;
             if (firstByteMs === null) firstByteMs = Math.round(performance.now() - streamStartedAt);
-            buffer += decoder.decode(value, { stream: true });
-            const parsed = parseSseEvents(buffer);
-            buffer = parsed.rest;
-            for (const event of parsed.events) {
-                sseEvents += 1;
-                if (firstEventMs === null) firstEventMs = Math.round(performance.now() - streamStartedAt);
-                if (rawResponse.length < 65_536) rawResponse += `${event}\n`;
-                for (const data of sseParser.pushEvent(event)) {
-                    await handleParsedDelta(data);
+            const chunkText = decoder.decode(value, { stream: true });
+
+            if (streamMode === "undecided") {
+                rawFallbackBody += chunkText;
+                const firstLine = rawFallbackBody.split(/\r?\n/, 1)[0].trimStart();
+                if (/^(data:|event:|id:|retry:|:)/.test(firstLine)) {
+                    streamMode = "sse";
+                    buffer = rawFallbackBody;
+                    rawFallbackBody = "";
+                } else if (/^(?:\{|<escape>\[</escape>|<|")/.test(firstLine)) {
+                    streamMode = "raw";
+                } else if (responseContentType.toLowerCase().includes("text/event-stream")) {
+                    if (/^(?:d|da|dat|data|e|ev|eve|even|event|:|i|id|r|re|ret|retr|retry)$/.test(firstLine)) continue;
+                    streamMode = "sse";
+                    buffer = rawFallbackBody;
+                    rawFallbackBody = "";
+                } else if (rawFallbackBody.includes("\n")) {
+                    streamMode = "raw";
+                } else {
+                    continue;
                 }
-                throwIfSseStreamError(sseParser);
-                if (sseParser.isDone()) {
-                    try { await reader.cancel(); } catch { /* 已收到完整终止标记 */ }
-                    break nativeToolReadLoop;
+            } else if (streamMode === "raw") {
+                rawFallbackBody += chunkText;
+            } else {
+                buffer += chunkText;
+            }
+
+            if (streamMode === "sse") {
+                const parsed = parseSseEvents(buffer);
+                buffer = parsed.rest;
+                for (const event of parsed.events) {
+                    sseEvents += 1;
+                    if (firstEventMs === null) firstEventMs = Math.round(performance.now() - streamStartedAt);
+                    if (rawResponse.length < 65_536) rawResponse += event + "\n";
+                    for (const data of sseParser.pushEvent(event)) await handleParsedDelta(data);
+                    throwIfSseStreamError(sseParser);
+                    if (sseParser.isDone()) {
+                        try { await reader.cancel(); } catch { /* 已收到完整终止标记 */ }
+                        break nativeToolReadLoop;
+                    }
                 }
+            }
+
+            if (streamMode === "raw" && rawFallbackBody.length > 8_000_000) {
+                throw new ChatEngineError("API 返回了过大的非流式工具响应（超过 8 MB），已停止读取。");
             }
         }
 
-        if (!sseParser.isDone()) {
+        if (streamMode === "undecided") {
+            rawFallbackBody += decoder.decode();
+            streamMode = "raw";
+        } else if (streamMode === "raw") {
+            rawFallbackBody += decoder.decode();
+        } else if (!sseParser.isDone()) {
+            buffer += decoder.decode();
             if (buffer.trim()) {
+                sseEvents += 1;
                 if (rawResponse.length < 65_536) rawResponse += buffer.trim();
-                for (const data of sseParser.pushEvent(buffer)) {
-                    await handleParsedDelta(data);
+                for (const data of sseParser.pushEvent(buffer)) await handleParsedDelta(data);
+                throwIfSseStreamError(sseParser);
+            }
+            if (!sseParser.isDone()) {
+                for (const data of sseParser.flush()) await handleParsedDelta(data);
+            }
+        }
+
+        if (streamMode === "raw") {
+            const trimmed = rawFallbackBody.replace(/^\uFEFF/, "").trim();
+            if (!trimmed) {
+                throw new ChatEngineError("API 返回了空的原生工具响应（HTTP " + response.status + "，content-type: " + (responseContentType || "unknown") + "）。");
+            }
+            if (trimmed.startsWith("<")) {
+                const preview = trimmed.replace(/\s+/g, " ").slice(0, 180);
+                throw new ChatEngineError("API 返回了 HTML 而不是模型 JSON（HTTP " + response.status + "）：" + preview);
+            }
+            let payload: unknown;
+            try {
+                payload = JSON.parse(trimmed) as unknown;
+            } catch {
+                const preview = trimmed.replace(/\s+/g, " ").slice(0, 180);
+                throw new ChatEngineError("API 返回的既不是 SSE，也不是有效 JSON（HTTP " + response.status + "）：" + preview);
+            }
+            if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+                const record = payload as Record<string, unknown>;
+                if (record.error) {
+                    const rawError = record.error;
+                    const message = typeof rawError === "string"
+                        ? rawError
+                        : rawError && typeof rawError === "object"
+                            ? String((rawError as Record<string, unknown>).message ?? (rawError as Record<string, unknown>).msg ?? JSON.stringify(rawError))
+                            : String(rawError);
+                    const status = Number(record.status);
+                    throw new ChatEngineError("API 返回错误" + (Number.isInteger(status) && status >= 400 ? " " + status : "") + "：" + message.slice(0, 320));
                 }
             }
-            for (const data of sseParser.flush()) {
-                await handleParsedDelta(data);
+
+            // 非流式回退：复用供应商正式响应解析器，保留 reasoning 与原生工具调用。
+            const parsed = parseProviderResponse(request.providerKind, payload);
+            if (parsed.reasoning) {
+                reasoning += parsed.reasoning;
+                await callbacks?.onReasoningDelta?.(parsed.reasoning);
             }
+            if (parsed.content) {
+                textDeltas += 1;
+                if (firstTextMs === null) firstTextMs = Math.round(performance.now() - streamStartedAt);
+                content += parsed.content;
+                callbackDeltas += 1;
+                callbackChars += parsed.content.length;
+                if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
+                emitChatPluginEvent("llm.streamChunk", { chunk: parsed.content, sessionId: options?.debugSessionId, purpose: pluginPurpose });
+                await callbacks?.onDelta?.(parsed.content);
+            }
+            for (let index = 0; index < parsed.toolCalls.length; index += 1) {
+                const call = parsed.toolCalls[index];
+                toolDeltas += 1;
+                toolDrafts.set(index, {
+                    id: call.id,
+                    name: call.name,
+                    argsText: "",
+                    args: call.args,
+                    thoughtSignature: call.thoughtSignature,
+                });
+                firedToolCallStarts.add(index);
+                await callbacks?.onToolCallStart?.({ id: call.id, name: call.name, index });
+            }
+            rawResponse = trimmed.slice(0, 65_536);
         }
         const heldTailChars = contentStripper.pendingLength();
         const finalContent = contentStripper.flush();
@@ -1587,7 +1682,8 @@ export async function sendLLMToolStreamRequest(
             callbackDeltas,
             callbackChars,
             heldTailChars,
-            contentType: response.headers.get("content-type") || "unknown",
+            contentType: responseContentType || "unknown",
+            streamMode,
         };
         const logEntryRaw = JSON.stringify({ content, reasoning, toolCalls, diagnostics, raw: rawResponse });
         pushApiLog({
