@@ -5374,7 +5374,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const ids = new Set<string>();
         let previewIndex = 0;
         for (const message of messages) {
-            if (baseline.has(message.id) || message.role !== "assistant") continue;
+            if (baseline.has(message.id) || message.role !== "assistant" || (message.mediaType && message.mediaType !== "text")) continue;
             const content = normalize(message.content || "");
             if (!content || previewIndex >= previewTexts.length) continue;
             if (content === normalize(previewTexts[previewIndex])) {
