@@ -1171,7 +1171,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const offlineStreamAccumRef = useRef("");
 
     // 预览只节流界面刷新，不改变模型真实生成速度；每次始终按累计全文重算。
-    const resetStreamPlayback = () => {
+    const resetStreamPreview = () => {
         if (streamPreviewTimerRef.current !== null) {
             window.clearTimeout(streamPreviewTimerRef.current);
             streamPreviewTimerRef.current = null;
@@ -1213,7 +1213,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             if (streamPreviewDirtyRef.current) publishStreamPreview();
         }, 60);
     };
-    const flushStreamPlayback = () => {
+    const flushStreamPreview = () => {
         if (streamPreviewTimerRef.current !== null) {
             window.clearTimeout(streamPreviewTimerRef.current);
             streamPreviewTimerRef.current = null;
@@ -3439,7 +3439,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         },
                         onTextPart: async () => {
                             // SSE 正文已完整到达：立即刷新最后一帧，但保留预览直到正式消息落库。
-                            flushStreamPlayback();
+                            flushStreamPreview();
                         },
                     },
                     {
@@ -3449,7 +3449,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 );
                 if (!isCurrentGeneration()) return;
                 await processGroupParts(results, setMessages, generationGuard, roundReasoning, { instantReveal: isSessionStreamingEnabled(session, true) });
-                resetStreamPlayback();
+                resetStreamPreview();
                 setStreamPreview(null);
             } else {
                 let capturedReasoning: string | undefined;
@@ -3468,13 +3468,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         },
                         onTextPart: async () => {
                             // SSE 正文已完整到达：刷新最后一帧，正式消息保存后再交接。
-                            flushStreamPlayback();
+                            flushStreamPreview();
                         },
                     },
                 );
                 if (!isCurrentGeneration()) return;
                 const result = await splitAndSaveAIMessages(flattenCompletionResult(cr), { ...generationGuard, reasoningText: capturedReasoning, instantReveal: isSessionStreamingEnabled(session, true) });
-                resetStreamPlayback();
+                resetStreamPreview();
                 setStreamPreview(null);
                 if (!isCurrentGeneration()) return;
                 scheduleFollowUp(session.id, 0, result.stateValues);
@@ -3492,7 +3492,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         } finally {
             // 旧请求可能在新请求接手后才结束，不能清掉新一轮正在播放的队列。
             if (isCurrentGeneration()) {
-                resetStreamPlayback();
+                resetStreamPreview();
                 setStreamPreview(null);
             }
             if (finishGenerationRun(session.id, generationRunId)) {
@@ -3748,7 +3748,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setIsGenerating(true);
         setPendingGenerate(false);
         setGenerationLock(session.id);
-        resetStreamPlayback();
+        resetStreamPreview();
         setStreamPreview(null);
         try {
             const latestMessages = await loadChatMessagesAsync(session.id);
@@ -3764,15 +3764,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     },
                     onTextPart: async (text, senderInfo, options) => {
                         if (!isCurrentGeneration()) return;
-                        flushStreamPlayback();
+                        flushStreamPreview();
                         if (!text.trim() || !senderInfo) {
-                            resetStreamPlayback();
+                            resetStreamPreview();
                             setStreamPreview(null);
                             return;
                         }
                         const cleanedEditableText = cleanEditableAssistantText(text);
                         if (!cleanedEditableText) {
-                            resetStreamPlayback();
+                            resetStreamPreview();
                             setStreamPreview(null);
                             return;
                         }
@@ -3839,7 +3839,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             setMessages(prev => [...prev, msg]);
                         }
                         // 正式群聊消息已提交到状态后再撤掉预览，避免预览与正式气泡之间闪空。
-                        resetStreamPlayback();
+                        resetStreamPreview();
                         setStreamPreview(null);
                     },
                     onToolNotice: (notice) => {
@@ -3929,14 +3929,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     },
                     onTextPart: async (text, _senderInfo, options) => {
                         if (!isCurrentGeneration()) return;
-                        flushStreamPlayback();
+                        flushStreamPreview();
                         if (text.trim()) {
                             const reasoningText = pendingReasoning;
                             pendingReasoning = undefined;
                             lastSendResult = await splitAndSaveAIMessages(text, { ...options, ...generationGuard, reasoningText, instantReveal: isSessionStreamingEnabled(session, true) });
                         }
                         // 正式消息已落库后再撤掉预览，避免交接时出现空档。
-                        resetStreamPlayback();
+                        resetStreamPreview();
                         setStreamPreview(null);
                     },
                     onToolNotice: (notice) => {
@@ -4019,7 +4019,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         } finally {
             // 旧请求可能在新请求接手后才结束，不能清掉新一轮正在播放的队列。
             if (isCurrentGeneration()) {
-                resetStreamPlayback();
+                resetStreamPreview();
                 setStreamPreview(null);
             }
             if (finishGenerationRun(session.id, generationRunId)) {
