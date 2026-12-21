@@ -164,9 +164,11 @@ function normalizeNativeToolMessageAdjacency(messages: LlmRequestMessage[]): Llm
                 for (let j = i + 1; j < messages.length; j += 1) {
                     if (consumed.has(j)) continue;
                     const candidate = messages[j];
-                    // Never let a missing result from this turn steal a result
-                    // belonging to a later assistant tool-call batch.
-                    if (candidate.role === "assistant" && candidate.toolCalls?.length) break;
+                    // Tool results belong to the immediately preceding assistant turn.
+                    // Do not scan past a later assistant reply or user message: providers
+                    // may reuse call IDs across rounds, so doing so can steal a later result.
+                    // System/event messages may still be interleaved while a tool is running.
+                    if (candidate.role === "assistant" || candidate.role === "user") break;
                     if (candidate.role === "tool" && candidate.toolCallId === call.id) {
                         if (found >= 0) {
                             throw new Error("原生工具调用历史包含重复的工具结果 ID，已阻止发送不一致的工具协议。");
