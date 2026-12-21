@@ -1533,7 +1533,7 @@ export async function sendLLMToolStreamRequest(
                     streamMode = "sse";
                     buffer = rawFallbackBody;
                     rawFallbackBody = "";
-                } else if (/^(?:\{|<escape>\[</escape>|<|")/.test(firstLine)) {
+                } else if (/^(?:\{|\[|<|")/.test(firstLine)) {
                     streamMode = "raw";
                 } else if (responseContentType.toLowerCase().includes("text/event-stream")) {
                     if (/^(?:d|da|dat|data|e|ev|eve|even|event|:|i|id|r|re|ret|retr|retry)$/.test(firstLine)) continue;
