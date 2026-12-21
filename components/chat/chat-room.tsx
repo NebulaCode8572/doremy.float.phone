@@ -1201,7 +1201,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             streamPlaybackIndexRef.current += 1;
             streamAccumRef.current = chars.slice(0, streamPlaybackIndexRef.current).join("");
             // 段落边界之间留出短暂停顿，避免新气泡紧贴着上一条瞬间冒出。
-            if (streamAccumRef.current.endsWith("\\n\\n")) {
+            if (streamAccumRef.current.endsWith("\n\n")) {
                 streamPlaybackPauseUntilRef.current = Date.now() + 450;
             }
             if (session.isGroup) {
