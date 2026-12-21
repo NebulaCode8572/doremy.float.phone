@@ -1456,6 +1456,12 @@ function finalizeStreamToolCalls(
     const truncatedNames: string[] = [];
     const seenIds = new Set<string>();
     for (const [index, draft] of [...drafts.entries()].sort(([a], [b]) => a - b)) {
+        const callId = draft.id || `tool_${Date.now()}_${index}`;
+        if (seenIds.has(callId)) {
+            truncatedNames.push(draft.name || `工具调用 #${index}`);
+            continue;
+        }
+        seenIds.add(callId);
         if (!draft.name) {
             truncatedNames.push(`工具调用 #${index}（缺少名称）`);
             continue;
@@ -1492,12 +1498,6 @@ function finalizeStreamToolCalls(
             truncatedNames.push(draft.name);
             continue;
         }
-        const callId = draft.id || `tool_${Date.now()}_${index}`;
-        if (seenIds.has(callId)) {
-            truncatedNames.push(draft.name);
-            continue;
-        }
-        seenIds.add(callId);
         const call: LlmToolCall = {
             id: callId,
             name: draft.name,
