@@ -31,9 +31,12 @@ const STREAM_PREVIEW_BLOCK_TAGS = [
     { open: /\[\[ACTION:CONTRACT\b/i, close: /\]\]/i },
     { open: /\[\[(?:FS_)?DIARY_START\b/i, close: /\[\[(?:FS_)?DIARY_END\]\]/i },
     { open: /\[html\]/i, close: /\[\/html\]/i },
+    { open: /^\s*\x60\x60\x60html\b/i, close: /^\s*\x60\x60\x60\s*$/i },
     { open: /<[语語]音[^>]*>/i, close: /<\/\s*[语語]音\s*>/i },
     { open: /<字幕>/i, close: /<\/字幕>/i },
     { open: /<翻译>/i, close: /<\/翻译>/i },
+    { open: /<原文>/i, close: /<\/原文>/i },
+    { open: /<译文>/i, close: /<\/译文>/i },
 ];
 
 function stripUnsafeStreamPreviewLines(input: string): string {
