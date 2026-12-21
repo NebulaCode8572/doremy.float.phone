@@ -12,10 +12,34 @@ export type SseJsonParser = {
     pushEvent: (eventText: string) => unknown[];
     /** 流结束：清算残留暂存（可解析则返回，否则丢弃） */
     flush: () => unknown[];
+    /** 上游已发送终止标记（[DONE] / finish_reason / message_stop）。 */
+    isDone: () => boolean;
 };
 
 export function createSseJsonParser(): SseJsonParser {
     let carry = "";
+    let done = false;
+
+    const isTerminalPayload = (value: unknown): boolean => {
+        if (!value || typeof value !== "object") return false;
+        const payload = value as Record<string, unknown>;
+        if (payload.type === "message_stop") return true;
+        const choices = Array.isArray(payload.choices) ? payload.choices : [];
+        if (choices.some((choice) => {
+            if (!choice || typeof choice !== "object") return false;
+            return Boolean((choice as Record<string, unknown>).finish_reason);
+        })) return true;
+        const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
+        return candidates.some((candidate) => {
+            if (!candidate || typeof candidate !== "object") return false;
+            return Boolean((candidate as Record<string, unknown>).finishReason);
+        });
+    };
+
+    const emitParsed = (value: unknown, out: unknown[]): void => {
+        out.push(value);
+        if (isTerminalPayload(value)) done = true;
+    };
 
     const tryParse = (text: string): { ok: true; value: unknown } | { ok: false } => {
         try {
@@ -27,21 +51,24 @@ export function createSseJsonParser(): SseJsonParser {
 
     const consumeRecord = (record: string, out: unknown[]): void => {
         if (!record || record === "[DONE]") {
-            if (record === "[DONE]") carry = "";
+            if (record === "[DONE]") {
+                carry = "";
+                done = true;
+            }
             return;
         }
         if (carry) {
             const joined = tryParse(carry + record);
             if (joined.ok) {
                 carry = "";
-                out.push(joined.value);
+                emitParsed(joined.value, out);
                 return;
             }
             const alone = tryParse(record);
             if (alone.ok) {
                 // 新片段自身完整：旧暂存是拼不回去的垃圾，丢弃止损
                 carry = "";
-                out.push(alone.value);
+                emitParsed(alone.value, out);
                 return;
             }
             carry = carry.length + record.length > MAX_CARRY_CHARS ? "" : carry + record;
@@ -49,7 +76,7 @@ export function createSseJsonParser(): SseJsonParser {
         }
         const alone = tryParse(record);
         if (alone.ok) {
-            out.push(alone.value);
+            emitParsed(alone.value, out);
             return;
         }
         carry = record.length > MAX_CARRY_CHARS ? "" : record;
@@ -58,6 +85,7 @@ export function createSseJsonParser(): SseJsonParser {
     return {
         pushEvent(eventText: string): unknown[] {
             const out: unknown[] = [];
+            if (/(?:^|\\n)event:\\s*message_stop\\s*(?:\\n|$)/i.test(eventText)) done = true;
             const records: string[] = [];
             for (const line of eventText.split("\n")) {
                 if (line.startsWith("data:")) {
@@ -79,7 +107,11 @@ export function createSseJsonParser(): SseJsonParser {
             if (!carry) return [];
             const last = tryParse(carry);
             carry = "";
-            return last.ok ? [last.value] : [];
+            if (!last.ok) return [];
+            const out: unknown[] = [];
+            emitParsed(last.value, out);
+            return out;
         },
+        isDone: () => done,
     };
 }
