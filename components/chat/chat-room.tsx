@@ -3443,22 +3443,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         onStreamDelta: (delta) => {
                             if (!isCurrentGeneration()) return;
                             queueStreamDelta(delta);
-                            // 群聊全文解析较重：合并到 rAF 下一帧执行，避免一帧多段增量重复解析
-                            if (streamParseFrameRef.current) return;
-                            streamParseFrameRef.current = window.requestAnimationFrame(() => {
-                                streamParseFrameRef.current = 0;
-                                if (!isCurrentGeneration()) return;
-                                const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
-                                const rawParts = parseGroupChatResponse(streamAccumRef.current, nameToId);
-                                const parts = rawParts
-                                    .filter(item => item.responseText.trim())
-                                    .map(item => ({
-                                        characterId: item.characterId,
-                                        characterName: item.characterName,
-                                        texts: splitStreamPreviewSegments(cleanStreamText(item.responseText, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })),
-                                    }));
-                                setStreamPreview({ parts });
-                            });
                         },
                         onTextPart: async () => {
                             await drainStreamPlayback();
@@ -3491,13 +3475,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         onStreamDelta: (delta) => {
                             if (!isCurrentGeneration()) return;
                             queueStreamDelta(delta);
-                            // 预览更新合并到 rAF 下一帧：每帧最多一次全文净化+setState，避免高频增量卡顿
-                            if (streamParseFrameRef.current) return;
-                            streamParseFrameRef.current = window.requestAnimationFrame(() => {
-                                streamParseFrameRef.current = 0;
-                                if (!isCurrentGeneration()) return;
-                                setStreamPreview({ texts: splitStreamPreviewSegments(cleanStreamText(streamAccumRef.current, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })) });
-                            });
                         },
                         onTextPart: async () => {
                             await drainStreamPlayback();
@@ -3800,22 +3777,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     onStreamDelta: (delta) => {
                         if (!isCurrentGeneration()) return;
                         queueStreamDelta(delta);
-                        // 群聊全文解析较重：合并到 rAF 下一帧执行，避免一帧多段增量重复解析
-                        if (streamParseFrameRef.current) return;
-                        streamParseFrameRef.current = window.requestAnimationFrame(() => {
-                            streamParseFrameRef.current = 0;
-                            if (!isCurrentGeneration()) return;
-                            const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
-                            const rawParts = parseGroupChatResponse(streamAccumRef.current, nameToId);
-                            const parts = rawParts
-                                .filter(item => item.responseText.trim())
-                                .map(item => ({
-                                    characterId: item.characterId,
-                                    characterName: item.characterName,
-                                    texts: splitStreamPreviewSegments(cleanStreamText(item.responseText, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })),
-                                }));
-                            setStreamPreview({ parts });
-                        });
                     },
                     onTextPart: async (text, senderInfo, options) => {
                         if (!isCurrentGeneration()) return;
@@ -3977,13 +3938,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     onStreamDelta: (delta) => {
                         if (!isCurrentGeneration()) return;
                         queueStreamDelta(delta);
-                        // 预览更新合并到 rAF 下一帧：每帧最多一次全文净化+setState，避免高频增量卡顿
-                        if (streamParseFrameRef.current) return;
-                        streamParseFrameRef.current = window.requestAnimationFrame(() => {
-                            streamParseFrameRef.current = 0;
-                            if (!isCurrentGeneration()) return;
-                            setStreamPreview({ texts: splitStreamPreviewSegments(cleanStreamText(streamAccumRef.current, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })) });
-                        });
                     },
                     onTextPart: async (text, _senderInfo, options) => {
                         if (!isCurrentGeneration()) return;
