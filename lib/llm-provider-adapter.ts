@@ -323,25 +323,71 @@ function shouldStringifyToolSchemaEnums(config: ApiConfig, baseUrl: string): boo
         || url.includes("generativelanguage.googleapis.com");
 }
 
-function stringifyToolSchemaEnums(value: unknown): Record<string, unknown> {
-    const converted = stringifyEnumValues(value);
-    return converted && typeof converted === "object" && !Array.isArray(converted)
-        ? converted as Record<string, unknown>
-        : {};
+/**
+ * Gemini FunctionDeclaration.parameters 只接受 OpenAPI 风格的受限 Schema 子集。
+ * 按 SullyOS utils/luckinToolBridge.ts 的做法递归白名单转换，而不是把
+ * MCP/JSON-Schema 原样透传；否则 additionalProperties、$schema、default、
+ * oneOf、pattern 等字段会让 Google 在生成前直接返回 INVALID_ARGUMENT。
+ *
+ * 仅在 Gemini 出口调用，其他 provider 保留原始 JSON Schema。
+ */
+const GEMINI_SCHEMA_TYPES = new Set(["string", "number", "integer", "boolean", "array", "object"]);
+
+function sanitizeGeminiSchemaNode(value: unknown, depth = 0): Record<string, unknown> {
+    if (!value || typeof value !== "object" || Array.isArray(value) || depth > 6) {
+        return { type: "string" };
+    }
+
+    const schema = value as Record<string, unknown>;
+    const result: Record<string, unknown> = {};
+
+    let schemaType = schema.type;
+    if (Array.isArray(schemaType)) {
+        const nonNullType = schemaType.find((item) => item !== "null");
+        if (schemaType.includes("null")) result.nullable = true;
+        schemaType = nonNullType;
+    }
+    if (typeof schemaType === "string" && GEMINI_SCHEMA_TYPES.has(schemaType.toLowerCase())) {
+        result.type = schemaType.toLowerCase();
+    }
+
+    if (typeof schema.description === "string") result.description = schema.description;
+    if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+        result.enum = schema.enum.map((item) => String(item));
+    }
+    if (schema.nullable === true) result.nullable = true;
+
+    const properties = schema.properties;
+    if (properties && typeof properties === "object" && !Array.isArray(properties)) {
+        result.type = result.type || "object";
+        const sanitizedProperties: Record<string, unknown> = {};
+        for (const [key, propertySchema] of Object.entries(properties as Record<string, unknown>)) {
+            sanitizedProperties[key] = sanitizeGeminiSchemaNode(propertySchema, depth + 1);
+        }
+        result.properties = sanitizedProperties;
+
+        if (Array.isArray(schema.required) && schema.required.length > 0) {
+            result.required = schema.required.filter(
+                (key): key is string => typeof key === "string" && Object.prototype.hasOwnProperty.call(sanitizedProperties, key),
+            );
+        }
+    }
+
+    if ((result.type === "array" || schema.items) && schema.items) {
+        result.type = result.type || "array";
+        result.items = sanitizeGeminiSchemaNode(schema.items, depth + 1);
+    }
+
+    if (!result.type) result.type = result.properties ? "object" : "string";
+    return result;
 }
 
-function stringifyEnumValues(value: unknown): unknown {
-    if (Array.isArray(value)) return value.map(stringifyEnumValues);
-    if (!value || typeof value !== "object") return value;
-
-    const record = value as Record<string, unknown>;
-    const next: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(record)) {
-        next[key] = key === "enum" && Array.isArray(item)
-            ? item.map((entry) => String(entry))
-            : stringifyEnumValues(item);
-    }
-    return next;
+/** Gemini 顶层 function parameters 必须是 object schema。 */
+function sanitizeToolSchemaForGemini(value: unknown): Record<string, unknown> {
+    const schema = sanitizeGeminiSchemaNode(value);
+    if (schema.type !== "object") return { type: "object", properties: {} };
+    if (!schema.properties) schema.properties = {};
+    return schema;
 }
 
 function textFromContent(content: string | LLMContentPart[]): string {
@@ -669,7 +715,7 @@ function buildGeminiRequest(
             functionDeclarations: options.tools.map((tool) => ({
                 name: tool.name,
                 description: tool.description,
-                parameters: stringifyToolSchemaEnums(tool.parameters),
+                parameters: sanitizeToolSchemaForGemini(tool.parameters),
             })),
         }];
     }
