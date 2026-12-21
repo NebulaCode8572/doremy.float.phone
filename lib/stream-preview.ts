@@ -63,9 +63,11 @@ export function cleanStreamText(raw: string, options?: { stripXmlTags?: readonly
     text = stripTextToolDirectives(text);
     const incompleteTool = text.match(TOOL_DIRECTIVE_START_RE);
     if (incompleteTool?.index !== undefined) text = text.slice(0, incompleteTool.index);
-    // 富媒体完整标签显示为附件占位；尚未闭合时也隐藏协议正文。
-    text = text.replace(MEDIA_DIRECTIVE_RE, "📎 ");
-    text = text.replace(INCOMPLETE_MEDIA_DIRECTIVE_RE, "📎 ");
+    // 流式预览不提前创建附件占位：完整或未闭合的媒体协议都先隐藏，
+    // 避免模型刚输出 [照片: / [语音条: 时先出现只有回形针图标的空气泡。
+    // 正式附件由最终消息解析器在整条回复完成后创建。
+    text = text.replace(MEDIA_DIRECTIVE_RE, "");
+    text = text.replace(INCOMPLETE_MEDIA_DIRECTIVE_RE, "");
     // 引用壳只隐藏标签，保留后面的实际回复。
     text = text.replace(/\[引用\s*[:：][^\]\r\n]*\]/g, "");
     text = text.replace(/\[引用\s*[:：][^\]\r\n]*$/g, "");
