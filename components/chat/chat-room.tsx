@@ -3519,10 +3519,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             });
             setMessages(prev => [...prev, errorMsg]);
         } finally {
-            resetStreamPlayback();
-            if (streamParseFrameRef.current) {
-                cancelAnimationFrame(streamParseFrameRef.current);
-                streamParseFrameRef.current = 0;
+            // 旧请求可能在新请求接手后才结束，不能清掉新一轮正在播放的队列。
+            if (isCurrentGeneration()) {
+                resetStreamPlayback();
+                if (streamParseFrameRef.current) {
+                    cancelAnimationFrame(streamParseFrameRef.current);
+                    streamParseFrameRef.current = 0;
+                }
             }
             if (finishGenerationRun(session.id, generationRunId)) {
                 isGeneratingRef.current = false;
@@ -4070,10 +4073,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             });
             setMessages(prev => [...prev, errorMsg]);
         } finally {
-            resetStreamPlayback();
-            if (streamParseFrameRef.current) {
-                cancelAnimationFrame(streamParseFrameRef.current);
-                streamParseFrameRef.current = 0;
+            // 旧请求可能在新请求接手后才结束，不能清掉新一轮正在播放的队列。
+            if (isCurrentGeneration()) {
+                resetStreamPlayback();
+                if (streamParseFrameRef.current) {
+                    cancelAnimationFrame(streamParseFrameRef.current);
+                    streamParseFrameRef.current = 0;
+                }
             }
             if (finishGenerationRun(session.id, generationRunId)) {
                 isGeneratingRef.current = false;
