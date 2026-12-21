@@ -147,13 +147,32 @@ function normalizeNativeToolMessageAdjacency(messages: LlmRequestMessage[]): Llm
         if (consumed.has(i)) continue;
         const message = messages[i];
         if (message.role === "assistant" && message.toolCalls?.length) {
+            // A provider may reuse an ID in a later turn, but IDs inside one
+            // assistant tool-call batch must be unique.
+            const callIds = new Set<string>();
+            for (const call of message.toolCalls) {
+                const id = call.id?.trim();
+                if (!id || callIds.has(id)) {
+                    throw new Error("原生工具调用历史包含空 ID 或重复 ID，已阻止发送不完整的工具协议。");
+                }
+                callIds.add(id);
+            }
+
             result.push(message);
             for (const call of message.toolCalls) {
                 let found = -1;
                 for (let j = i + 1; j < messages.length; j += 1) {
                     if (consumed.has(j)) continue;
                     const candidate = messages[j];
-                    if (candidate.role === "tool" && candidate.toolCallId === call.id) { found = j; break; }
+                    // Never let a missing result from this turn steal a result
+                    // belonging to a later assistant tool-call batch.
+                    if (candidate.role === "assistant" && candidate.toolCalls?.length) break;
+                    if (candidate.role === "tool" && candidate.toolCallId === call.id) {
+                        if (found >= 0) {
+                            throw new Error("原生工具调用历史包含重复的工具结果 ID，已阻止发送不一致的工具协议。");
+                        }
+                        found = j;
+                    }
                 }
                 if (found >= 0) {
                     consumed.add(found);
