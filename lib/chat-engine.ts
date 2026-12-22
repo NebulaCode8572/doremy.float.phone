@@ -1028,11 +1028,16 @@ async function readSseStream(
             buffer = parsed.rest;
             for (const eventText of parsed.events) {
                 await handleEvent(eventText);
-                if (sseParser.isDone()) {
-                    // 与 SullyOS 一样：上游已明确结束时立即释放连接，不等待代理关闭 HTTP socket。
+                // finish_reason 表示生成结束，但同一网络块里可能还排着 usage 等尾帧。
+                // 先消费当前已到达的完整 SSE 事件，再释放连接；message_stop / [DONE] 仍立即收口。
+                if (sseParser.isDone() && !sseParser.getFinishReason()) {
                     try { await reader.cancel(); } catch { /* 已收到完整终止标记 */ }
                     break streamReadLoop;
                 }
+            }
+            if (sseParser.isDone()) {
+                try { await reader.cancel(); } catch { /* 已收到完整终止标记 */ }
+                break streamReadLoop;
             }
         }
         if (streamMode === "raw" && rawFallbackBody.length > 8_000_000) {
@@ -1052,7 +1057,7 @@ async function readSseStream(
         const finalEvents = parseSseEvents(finalBuffer);
         for (const eventText of finalEvents.events) {
             await handleEvent(eventText);
-            if (sseParser.isDone()) break;
+            if (sseParser.isDone() && !sseParser.getFinishReason()) break;
         }
         if (!sseParser.isDone() && finalEvents.rest.trim()) {
             await handleEvent(finalEvents.rest);
@@ -1696,10 +1701,17 @@ export async function sendLLMToolStreamRequest(
                     if (rawResponse.length < 65_536) rawResponse += event + "\n";
                     for (const data of sseParser.pushEvent(event)) await handleParsedDelta(data);
                     throwIfSseStreamError(sseParser);
-                    if (sseParser.isDone()) {
+                    // finish_reason 后先消费当前网络块中已完整到达的尾帧（例如 usage），
+                    // 但 message_stop / [DONE] 仍然立即终止。
+                    if (sseParser.isDone() && !sseParser.getFinishReason()) {
                         try { await reader.cancel(); } catch { /* 已收到完整终止标记 */ }
                         break nativeToolReadLoop;
                     }
+                }
+                if (sseParser.isDone()) {
+                    try { await reader.cancel(); } catch { /* 已收到完整终止标记 */ }
+                    break nativeToolReadLoop;
+                }
                 }
             }
 
