@@ -2845,21 +2845,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const cancelledRun = cancelGenerationRun(session.id);
         cancelBackgroundGeneration(session.id);
         cancelBailoutKey(`reply:${session.id}`);
-        if (cancelledRun?.pendingNativeToolCalls.length) {
-            for (const call of cancelledRun.pendingNativeToolCalls) {
-                pushChatMessage({
-                    sessionId: session.id,
-                    role: "tool",
-                    content: "本次动作已被用户取消。",
-                    mediaType: "tool_result",
-                    nativeToolResult: {
-                        toolCallId: call.id,
-                        name: call.name,
-                        content: "本次动作已被用户取消。",
-                    },
-                });
-            }
-        }
+        // Native tool execution now records each settled result (or an explicit
+        // interrupted/unknown result) after its executor settles. Do not pre-write
+        // cancellation placeholders here: they could contradict a completed side effect.
         isGeneratingRef.current = false;
         setIsGenerating(false);
         clearGenerationLock(session.id);
@@ -3870,8 +3858,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         persistHiddenAssistantToolCall(content, options);
                     },
                     onToolExecution: (results, _historyContent, options) => {
-                        if (!isCurrentGeneration()) return;
-                        handleToolExecution(results, generationGuard, options?.toolExecutionId);
+                        // Settled native tool media must still be persisted after Stop.
+                        handleToolExecution(results, undefined, options?.toolExecutionId);
                     },
                     onNativeToolAssistantTurn: async ({ content, rawContent, reasoning, openRouterReasoningDetails, toolCalls }) => {
                         if (!isCurrentGeneration()) return;
@@ -3906,7 +3894,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         trackNativeToolCalls(session.id, generationRunId, toolCalls.map(call => ({ id: call.id, name: call.name })));
                     },
                     onNativeToolResult: ({ toolCallId, name, content, toolExecutionId }) => {
-                        if (!isCurrentGeneration()) return;
+                        // This callback is the durable receipt for a settled native call;
+                        // it must run even if the generation was stopped meanwhile.
                         pushChatMessage({
                             sessionId: session.id,
                             role: "tool",
@@ -3997,7 +3986,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         trackNativeToolCalls(session.id, generationRunId, toolCalls.map(call => ({ id: call.id, name: call.name })));
                     },
                     onNativeToolResult: ({ toolCallId, name, content, toolExecutionId }) => {
-                        if (!isCurrentGeneration()) return;
+                        // Persist the actual settled result even after the user stops generation.
                         const msg = pushChatMessage({
                             sessionId: session.id,
                             role: "tool",
@@ -4010,8 +3999,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         resolveNativeToolCall(session.id, generationRunId, toolCallId);
                     },
                     onToolExecution: (results, _historyContent, options) => {
-                        if (!isCurrentGeneration()) return;
-                        handleToolExecution(results, generationGuard, options?.toolExecutionId);
+                        // Preserve completed media attachments from native tools after Stop.
+                        handleToolExecution(results, undefined, options?.toolExecutionId);
                     },
                 });
                 if (!isCurrentGeneration()) return;
