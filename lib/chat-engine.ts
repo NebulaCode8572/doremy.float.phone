@@ -3342,7 +3342,7 @@ async function generateChatCompletionCore(
             regexes,
             userIdentity,
             options,
-            callbacks: callbacks ? { ...callbacks, onStreamDelta: undefined } : undefined,
+            callbacks,
             bailoutRef,
         });
     }
