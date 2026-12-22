@@ -2888,6 +2888,8 @@ async function generateNativeChatCompletion(
     const onlineThinkingEnabled = preset?.online_thinking_enabled === true;
     const onlineThinkingTag = preset?.online_thinking_tag?.trim() || "thinking";
     for (let round = 0; round < maxToolRounds; round += 1) {
+        // A settled cancelled tool batch must never fall through into another model request.
+        throwIfAborted(options?.signal);
         let result: LLMToolRequestResult;
         try {
             if (isSessionStreamingEnabled(session, true)) {
