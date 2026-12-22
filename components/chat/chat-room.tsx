@@ -6741,11 +6741,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                 <span className="chat-group-sender-name">{part.characterName}</span>
                                                 <div className="chat-bubble-role-assistant chat-stream-bubble break-words rounded-md px-3 py-2">
                                                     {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿 */}
-                                                    <BilingualTextBlock
-                                                        text={segText}
-                                                        mode="markdown"
-                                                        defaultExpanded={session.collapseBilingualTranslation !== false ? false : true}
-                                                    />
+                                                    <div className="whitespace-pre-wrap break-words">{segText}</div>
                                                     {isTyping && <span className="chat-stream-cursor" aria-hidden="true" />}
                                                 </div>
                                             </div>
@@ -6766,11 +6762,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                         <div className="chat-msg-content-wrap flex flex-col min-w-0 max-w-[70%]">
                                             <div className="chat-bubble-role-assistant chat-stream-bubble break-words rounded-md px-3 py-2">
                                                 {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿 */}
-                                                <BilingualTextBlock
-                                                        text={segText}
-                                                        mode="markdown"
-                                                        defaultExpanded={session.collapseBilingualTranslation !== false ? false : true}
-                                                    />
+                                                <div className="whitespace-pre-wrap break-words">{segText}</div>
                                                 {isTyping && <span className="chat-stream-cursor" aria-hidden="true" />}
                                             </div>
                                         </div>
