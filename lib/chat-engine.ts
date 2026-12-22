@@ -3007,6 +3007,7 @@ async function generateNativeChatCompletion(
                     characterId: session.contactId,
                     sourceEngine: "chat",
                     signal: options?.signal,
+                    preserveCompletedResultsOnAbort: true,
                     onShortcutCommandCreated: onlyNativeCall ? async command => {
                         const resultMarker = `__FLOAT_SHORTCUT_RESULT_${command.id}__`;
                         const wantsImage = command.resultMode === "image";
@@ -3048,7 +3049,6 @@ async function generateNativeChatCompletion(
                     } : undefined,
                 });
             }
-            throwIfAborted(options?.signal);
         } catch (err) {
             throwIfAborted(options?.signal);
             const errMsg = `⚠️ 动作执行失败: ${err instanceof Error ? err.message : String(err)}`;
@@ -3120,10 +3120,8 @@ async function generateNativeChatCompletion(
         const notices = outcomes.map(item => (
             item.result.userNotice || (item.result.success ? `✓ ${item.result.name} 执行成功` : `✗ ${item.result.name}: ${item.result.error}`)
         )).filter(Boolean).join("；");
-        throwIfAborted(options?.signal);
         if (notices) callbacks?.onToolNotice?.(notices);
 
-        throwIfAborted(options?.signal);
         requestMessages.push({
             role: "assistant",
             content: assistantForToolContext,
@@ -3133,7 +3131,6 @@ async function generateNativeChatCompletion(
         });
         const toolExecutionId = createToolExecutionId();
         for (const outcome of outcomes) {
-            throwIfAborted(options?.signal);
             const nativeCall = outcome.nativeCall;
             callbacks?.onNativeToolResult?.({
                 toolCallId: nativeCall.id,
@@ -3151,11 +3148,13 @@ async function generateNativeChatCompletion(
 
         const resultsForHistory = realResults.filter(r => r.persistToHistory !== false);
         const toolResultContent = resultsForHistory.length > 0 ? formatToolResults(resultsForHistory) : "";
-        throwIfAborted(options?.signal);
         if (realResults.length > 0) {
             callbacks?.onToolExecution?.(realResults, toolResultContent || undefined, { toolExecutionId });
         }
 
+        // Persist all settled tool results first; cancellation must stop image follow-up
+        // and the next model round, but must not erase already-completed side effects.
+        throwIfAborted(options?.signal);
         for (const r of realResults) {
             for (const att of r.mediaAttachments || []) {
                 throwIfAborted(options?.signal);
