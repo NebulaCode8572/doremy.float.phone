@@ -809,11 +809,6 @@ export async function generateGroupChatCompletion(
         promptProfile: options?.promptProfile,
         apiConfigId: options?.apiConfigId,
     });
-    // 与糯米机一致：启用工具的整轮请求不把工具协议/参数流显示为普通聊天预览。
-    const streamPreviewDelta = enabledTools.length > 0 ? undefined : callbacks?.onStreamDelta;
-    const toolCallbacks = enabledTools.length > 0 && callbacks
-        ? { ...callbacks, onStreamDelta: undefined }
-        : callbacks;
     const chars = loadCharacters();
     const participantIds = session.participantIds || [];
 
