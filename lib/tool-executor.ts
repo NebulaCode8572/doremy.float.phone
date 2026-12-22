@@ -796,6 +796,7 @@ async function executeCompositeTool(
                     },
                 );
             }
+            mediaAttachments.push(...(result.mediaAttachments || []));
             throwIfAborted(context?.signal);
             const stored: CompositeStepResult = {
                 name: result.name,
@@ -809,7 +810,6 @@ async function executeCompositeTool(
             steps[key] = stored;
             last = stored;
             stepResults.push(stored);
-            mediaAttachments.push(...(result.mediaAttachments || []));
             if (!result.success) {
                 return {
                     name: toolDisplayName,
@@ -4891,7 +4891,16 @@ async function extractMcpToolResult(toolName: string, result: unknown, signal?: 
     }
 
     const data = textParts.length > 0 ? textParts.join("\n") : JSON.stringify(result);
-    const { text: processed, attachments: b64Attachments } = await replaceBase64WithRefs(data, signal);
+    let processed: string;
+    let b64Attachments: MediaAttachment[];
+    try {
+        const converted = await replaceBase64WithRefs(data, signal);
+        processed = converted.text;
+        b64Attachments = converted.attachments;
+    } catch (error) {
+        await cleanupMediaAttachments(mcpAttachments);
+        throw error;
+    }
     const allAttachments = [...mcpAttachments, ...b64Attachments];
 
     const toolResult: ToolResult = { name: toolName, success: true, data: truncate(processed) };
