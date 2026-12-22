@@ -650,6 +650,8 @@ async function runNativeGroupToolLoop(params: {
             openRouterReasoningDetails: onlineThinkingEnabled ? undefined : result.openRouterReasoningDetails,
             toolCalls: result.toolCalls,
         });
+        // Do not start tools if cancellation interrupted persistence of their assistant turn.
+        throwIfAborted(signal);
 
         const loaderCalls = result.toolCalls
             .map(call => ({ call, loader: nativeBundle.loaderMap.get(call.name) }))
