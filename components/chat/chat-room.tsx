@@ -1478,6 +1478,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const scrollRef = useRef<HTMLDivElement>(null);
     const mountedRef = useRef(true);
     const isGeneratingRef = useRef(false);
+    const pendingNativeToolResultMessageIdsRef = useRef<Map<string, string>>(new Map());
     const visibleMessagesRef = useRef<ChatMessage[]>([]);
     const messagePageCursorRef = useRef<ChatMessagePageCursor | null>(null);
     const hasMoreRef = useRef(false);
@@ -2842,12 +2843,24 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     };
 
     const clearStuckGeneration = () => {
-        cancelGenerationRun(session.id);
+        const cancelledRun = cancelGenerationRun(session.id);
         cancelBackgroundGeneration(session.id);
         cancelBailoutKey(`reply:${session.id}`);
-        // Native tool execution now records each settled result (or an explicit
-        // interrupted/unknown result) after its executor settles. Do not pre-write
-        // cancellation placeholders here: they could contradict a completed side effect.
+        if (cancelledRun?.pendingNativeToolCalls.length) {
+            for (const call of cancelledRun.pendingNativeToolCalls) {
+                const content = "动作执行已中断，正在确认是否完成。";
+                const msg = pushChatMessage({
+                    sessionId: session.id,
+                    role: "tool",
+                    content,
+                    mediaType: "tool_result",
+                    nativeToolResult: { toolCallId: call.id, name: call.name, content },
+                });
+                // Keep the receipt in its original transcript position. The executor
+                // replaces this provisional status when the actual result settles.
+                pendingNativeToolResultMessageIdsRef.current.set(call.id, msg.id);
+            }
+        }
         isGeneratingRef.current = false;
         setIsGenerating(false);
         clearGenerationLock(session.id);
@@ -3896,14 +3909,20 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     onNativeToolResult: ({ toolCallId, name, content, toolExecutionId }) => {
                         // This callback is the durable receipt for a settled native call;
                         // it must run even if the generation was stopped meanwhile.
-                        pushChatMessage({
-                            sessionId: session.id,
-                            role: "tool",
+                        const patch = {
                             content,
-                            mediaType: "tool_result",
+                            mediaType: "tool_result" as const,
                             toolExecutionId,
                             nativeToolResult: { toolCallId, name, content },
-                        });
+                        };
+                        const pendingId = pendingNativeToolResultMessageIdsRef.current.get(toolCallId);
+                        if (pendingId) {
+                            updateChatMessage(pendingId, patch);
+                            setMessages(prev => prev.map(msg => msg.id === pendingId ? { ...msg, ...patch } : msg));
+                            pendingNativeToolResultMessageIdsRef.current.delete(toolCallId);
+                        } else {
+                            pushChatMessage({ sessionId: session.id, role: "tool", ...patch });
+                        }
                         resolveNativeToolCall(session.id, generationRunId, toolCallId);
                     },
                 }, {
@@ -3987,15 +4006,21 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     },
                     onNativeToolResult: ({ toolCallId, name, content, toolExecutionId }) => {
                         // Persist the actual settled result even after the user stops generation.
-                        const msg = pushChatMessage({
-                            sessionId: session.id,
-                            role: "tool",
+                        const patch = {
                             content,
-                            mediaType: "tool_result",
+                            mediaType: "tool_result" as const,
                             toolExecutionId,
                             nativeToolResult: { toolCallId, name, content },
-                        });
-                        setMessages(prev => [...prev, msg]);
+                        };
+                        const pendingId = pendingNativeToolResultMessageIdsRef.current.get(toolCallId);
+                        if (pendingId) {
+                            updateChatMessage(pendingId, patch);
+                            setMessages(prev => prev.map(msg => msg.id === pendingId ? { ...msg, ...patch } : msg));
+                            pendingNativeToolResultMessageIdsRef.current.delete(toolCallId);
+                        } else {
+                            const msg = pushChatMessage({ sessionId: session.id, role: "tool", ...patch });
+                            setMessages(prev => [...prev, msg]);
+                        }
                         resolveNativeToolCall(session.id, generationRunId, toolCallId);
                     },
                     onToolExecution: (results, _historyContent, options) => {
