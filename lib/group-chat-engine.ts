@@ -519,6 +519,7 @@ function nativeGroupToolCallToTextCall(call: LlmToolCall, bundle: NativeChatTool
     return {
         name: bundle.nameMap.get(call.name) || call.name,
         args,
+        toolCallId: call.id,
         actor: actorName,
     };
 }
