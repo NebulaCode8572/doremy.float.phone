@@ -1026,7 +1026,7 @@ async function readSseStream(
         buffer += decoder.decode();
         // EOF 时可以确定末尾的 CR 不会再与下一块组成 CRLF。
         // 将 CR-only 分隔符也归一化后再切事件，避免最后一个事件在 CRCR 结尾时被拼进 JSON。
-        const finalBuffer = buffer.replace(/\\r\\n/g, "\\n").replace(/\\r/g, "\\n");
+        const finalBuffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
         const finalEvents = parseSseEvents(finalBuffer);
         for (const eventText of finalEvents.events) {
             await handleEvent(eventText);
