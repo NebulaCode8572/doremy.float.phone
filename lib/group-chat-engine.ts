@@ -590,6 +590,8 @@ async function runNativeGroupToolLoop(params: {
     let finalRawOutput = "";
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+        // A settled cancelled tool batch must never fall through into another model request.
+        throwIfAborted(signal);
         let result: Awaited<ReturnType<typeof sendLLMToolRequest>>;
         try {
             if (isSessionStreamingEnabled(session, true)) {
