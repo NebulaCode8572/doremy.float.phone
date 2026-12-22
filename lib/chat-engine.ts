@@ -878,6 +878,18 @@ function validateStreamContentLength(response: Response, bodyBytes: number): voi
     );
 }
 
+async function safelyNotifyStreamUi(
+    callback: (() => void | Promise<void>) | undefined,
+    label: string,
+): Promise<void> {
+    try {
+        await callback?.();
+    } catch (callbackError) {
+        // UI-only callbacks must not abort model response consumption.
+        console.warn(`[ChatStream] ${label} callback failed:`, callbackError);
+    }
+}
+
 async function readSseStream(
     response: Response,
     providerKind: ChatCompletionStreamResult["providerKind"],
@@ -958,7 +970,7 @@ async function readSseStream(
                 callbackChars += cleanDelta.length;
                 if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
                 try {
-                    await callbacks?.onDelta?.(cleanDelta);
+                    await safelyNotifyStreamUi(() => callbacks?.onDelta?.(cleanDelta), "text preview");
                 } catch (callbackError) {
                     // The accumulated content is still returned and persisted after the stream completes.
                     console.warn("[ChatStream] text preview callback failed:", callbackError);
@@ -1086,7 +1098,7 @@ async function readSseStream(
         const parsed = parseProviderResponse(providerKind, payload);
         if (parsed.reasoning) {
             reasoningDeltas += 1;
-            await callbacks?.onReasoningDelta?.(parsed.reasoning);
+            await safelyNotifyStreamUi(() => callbacks?.onReasoningDelta?.(parsed.reasoning), "reasoning");
         }
         if (parsed.content) {
             textDeltas += 1;
@@ -1097,7 +1109,7 @@ async function readSseStream(
                 callbackDeltas += 1;
                 callbackChars += cleanDelta.length;
                 if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
-                await callbacks?.onDelta?.(cleanDelta);
+                await safelyNotifyStreamUi(() => callbacks?.onDelta?.(cleanDelta), "text preview");
             }
         }
         rawResponse = trimmed.slice(0, 65_536);
@@ -1110,7 +1122,7 @@ async function readSseStream(
         callbackDeltas += 1;
         callbackChars += finalContent.length;
         if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
-        await callbacks?.onDelta?.(finalContent);
+        await safelyNotifyStreamUi(() => callbacks?.onDelta?.(finalContent), "text preview");
     }
     return {
         content,
@@ -1601,7 +1613,7 @@ export async function sendLLMToolStreamRequest(
             const delta = parseProviderStreamDelta(request.providerKind, data);
             if (delta.reasoning) {
                 reasoning += delta.reasoning;
-                await callbacks?.onReasoningDelta?.(delta.reasoning);
+                await safelyNotifyStreamUi(() => callbacks?.onReasoningDelta?.(delta.reasoning), "reasoning");
             }
             if (delta.content) {
                 textDeltas += 1;
@@ -1611,7 +1623,7 @@ export async function sendLLMToolStreamRequest(
                 callbackChars += delta.content.length;
                 if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
                 emitChatPluginEvent("llm.streamChunk", { chunk: delta.content, sessionId: options?.debugSessionId, purpose: pluginPurpose });
-                await callbacks?.onDelta?.(delta.content);
+                await safelyNotifyStreamUi(() => callbacks?.onDelta?.(delta.content), "text preview");
             }
             for (const incomingToolDelta of delta.toolCallDeltas || []) {
                 toolDeltas += 1;
@@ -1633,11 +1645,11 @@ export async function sendLLMToolStreamRequest(
                     // 不用临时 ID 提前通知 UI，避免后续收到 provider ID 时发生身份错位。
                     if (draft?.name && draft.id) {
                         firedToolCallStarts.add(toolDelta.index);
-                        await callbacks?.onToolCallStart?.({
+                        await safelyNotifyStreamUi(() => callbacks?.onToolCallStart?.({
                             id: draft.id,
                             name: draft.name,
                             index: toolDelta.index,
-                        });
+                        }), "tool-call notification");
                     }
                 }
             }
@@ -1753,7 +1765,7 @@ export async function sendLLMToolStreamRequest(
             const parsed = parseProviderResponse(request.providerKind, payload);
             if (parsed.reasoning) {
                 reasoning += parsed.reasoning;
-                await callbacks?.onReasoningDelta?.(parsed.reasoning);
+                await safelyNotifyStreamUi(() => callbacks?.onReasoningDelta?.(parsed.reasoning), "reasoning");
             }
             if (parsed.content) {
                 textDeltas += 1;
@@ -1763,7 +1775,7 @@ export async function sendLLMToolStreamRequest(
                 callbackChars += parsed.content.length;
                 if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
                 emitChatPluginEvent("llm.streamChunk", { chunk: parsed.content, sessionId: options?.debugSessionId, purpose: pluginPurpose });
-                await callbacks?.onDelta?.(parsed.content);
+                await safelyNotifyStreamUi(() => callbacks?.onDelta?.(parsed.content), "text preview");
             }
             for (let index = 0; index < parsed.toolCalls.length; index += 1) {
                 const call = parsed.toolCalls[index];
@@ -1777,7 +1789,7 @@ export async function sendLLMToolStreamRequest(
                 });
                 if (call.name) {
                     firedToolCallStarts.add(index);
-                    await callbacks?.onToolCallStart?.({ id: call.id, name: call.name, index });
+                    await safelyNotifyStreamUi(() => callbacks?.onToolCallStart?.({ id: call.id, name: call.name, index }), "tool-call notification");
                 }
             }
             rawResponse = trimmed.slice(0, 65_536);
@@ -1789,7 +1801,7 @@ export async function sendLLMToolStreamRequest(
             callbackDeltas += 1;
             callbackChars += finalContent.length;
             if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
-            await callbacks?.onDelta?.(finalContent);
+            await safelyNotifyStreamUi(() => callbacks?.onDelta?.(finalContent), "text preview");
         }
         content = await applyChatPluginLlmResponse(content, pluginPurpose, options?.debugSessionId);
 
