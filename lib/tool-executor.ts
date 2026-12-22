@@ -165,12 +165,16 @@ export type ToolResult = {
     mediaAttachments?: MediaAttachment[];
 };
 
-import { extractBase64Blocks, storeMediaBase64, storeMediaBlob, detectMediaType, MEDIA_STORE_PROTOCOL } from "./media-cache-storage";
+import { deleteMediaRef, extractBase64Blocks, storeMediaBase64, storeMediaBlob, detectMediaType, MEDIA_STORE_PROTOCOL } from "./media-cache-storage";
 
 const MAX_RESULT_LENGTH = 2000;
 const PROXY_URL = "/api/tool-proxy";
 
 const MIN_B64_MEDIA_LENGTH = 500;
+
+async function cleanupMediaAttachments(attachments: MediaAttachment[]): Promise<void> {
+    await Promise.allSettled(attachments.map(attachment => deleteMediaRef(attachment.url)));
+}
 
 async function replaceBase64WithRefs(text: string, signal?: AbortSignal): Promise<{ text: string; attachments: MediaAttachment[] }> {
     throwIfAborted(signal);
@@ -181,21 +185,32 @@ async function replaceBase64WithRefs(text: string, signal?: AbortSignal): Promis
     let result = text;
     let offset = 0;
 
-    for (const block of blocks) {
-        throwIfAborted(signal);
-        if (block.b64.length < MIN_B64_MEDIA_LENGTH) continue;
-        try {
-            const { ref, category, mime } = await storeMediaBase64(block.b64, block.declaredMime);
+    try {
+        for (const block of blocks) {
             throwIfAborted(signal);
-            const placeholder = `${ref} (${mime})`;
-            const adjustedStart = block.start + offset;
-            result = result.slice(0, adjustedStart) + placeholder + result.slice(adjustedStart + block.fullMatch.length);
-            offset += placeholder.length - block.fullMatch.length;
-            attachments.push({ type: category, url: ref });
-        } catch { /* ignore invalid embedded media */ }
+            if (block.b64.length < MIN_B64_MEDIA_LENGTH) continue;
+            let storedRef: string | undefined;
+            try {
+                const stored = await storeMediaBase64(block.b64, block.declaredMime);
+                storedRef = stored.ref;
+                throwIfAborted(signal);
+                const placeholder = `${stored.ref} (${stored.mime})`;
+                const adjustedStart = block.start + offset;
+                result = result.slice(0, adjustedStart) + placeholder + result.slice(adjustedStart + block.fullMatch.length);
+                offset += placeholder.length - block.fullMatch.length;
+                attachments.push({ type: stored.category, url: stored.ref });
+                storedRef = undefined;
+            } catch (error) {
+                if (storedRef) await deleteMediaRef(storedRef).catch(() => undefined);
+                if (isAbortError(error)) throw error;
+                // Ignore malformed embedded media, but never swallow cancellation.
+            }
+        }
+        return { text: result, attachments };
+    } catch (error) {
+        await cleanupMediaAttachments(attachments);
+        throw error;
     }
-
-    return { text: result, attachments };
 }
 
 // ── Proxy fetch (bypasses CORS) ───────────────
@@ -475,7 +490,13 @@ export async function executeToolCalls(toolCalls: ToolCall[], context?: ToolExec
     const settled = await Promise.allSettled(
         toolCalls.map(call => executeSingleToolCall(call, context, { depth: 0 })),
     );
-    throwIfAborted(context?.signal);
+    if (context?.signal?.aborted) {
+        const completedAttachments = settled.flatMap(item =>
+            item.status === "fulfilled" ? (item.value.mediaAttachments || []) : [],
+        );
+        await cleanupMediaAttachments(completedAttachments);
+        throwIfAborted(context.signal);
+    }
     return settled.map((item, index): ToolResult => {
         const call = toolCalls[index];
         if (item.status === "fulfilled") {
@@ -814,7 +835,10 @@ async function executeCompositeTool(
             mediaAttachments: mediaAttachments.length > 0 ? mediaAttachments : undefined,
         };
     } catch (err) {
-        if (isAbortError(err)) throw err;
+        if (isAbortError(err)) {
+            await cleanupMediaAttachments(mediaAttachments);
+            throw err;
+        }
         return {
             name: toolDisplayName,
             success: false,
@@ -4839,19 +4863,31 @@ async function extractMcpToolResult(toolName: string, result: unknown, signal?: 
     const textParts: string[] = [];
     const mcpAttachments: MediaAttachment[] = [];
 
-    if (Array.isArray(r?.content)) {
-        for (const c of r.content) {
-            throwIfAborted(signal);
-            if (c.type === "text" && c.text) {
-                textParts.push(c.text);
-            } else if ((c.type === "image" || c.type === "resource") && c.data) {
-                try {
-                    const { ref, category } = await storeMediaBase64(c.data, c.mimeType);
-                    throwIfAborted(signal);
-                    mcpAttachments.push({ type: category, url: ref });
-                } catch { /* skip */ }
+    try {
+        if (Array.isArray(r?.content)) {
+            for (const c of r.content) {
+                throwIfAborted(signal);
+                if (c.type === "text" && c.text) {
+                    textParts.push(c.text);
+                } else if ((c.type === "image" || c.type === "resource") && c.data) {
+                    let storedRef: string | undefined;
+                    try {
+                        const stored = await storeMediaBase64(c.data, c.mimeType);
+                        storedRef = stored.ref;
+                        throwIfAborted(signal);
+                        mcpAttachments.push({ type: stored.category, url: stored.ref });
+                        storedRef = undefined;
+                    } catch (error) {
+                        if (storedRef) await deleteMediaRef(storedRef).catch(() => undefined);
+                        if (isAbortError(error)) throw error;
+                        // Ignore invalid embedded media, but do not swallow cancellation.
+                    }
+                }
             }
         }
+    } catch (error) {
+        await cleanupMediaAttachments(mcpAttachments);
+        throw error;
     }
 
     const data = textParts.length > 0 ? textParts.join("\n") : JSON.stringify(result);
