@@ -122,6 +122,8 @@ export type ToolExecutionContext = {
     characterId?: string;
     sourceEngine?: "chat" | "group_chat" | "custom_app";
     signal?: AbortSignal;
+    /** Native tool rounds persist settled results even when the parent generation is cancelled. */
+    preserveCompletedResultsOnAbort?: boolean;
     onShortcutCommandCreated?: (command: {
         id: string;
         actionName: string;
@@ -484,22 +486,33 @@ export function parseToolCalls(text: string): { cleanText: string; toolCalls: To
 // ── Execute tool calls (unified entry) ────────
 
 export async function executeToolCalls(toolCalls: ToolCall[], context?: ToolExecutionContext): Promise<ToolResult[]> {
-    throwIfAborted(context?.signal);
+    if (context?.signal?.aborted) {
+        if (!context.preserveCompletedResultsOnAbort) throwIfAborted(context.signal);
+        return toolCalls.map(call => ({
+            name: call.name,
+            success: false,
+            error: "本次动作在开始前已取消，未执行。",
+            ...(call.toolCallId ? { toolCallId: call.toolCallId } : {}),
+        }));
+    }
     // allSettled 保留输入顺序，并确保某个工具抛错时，其余并发调用也先完成收尾；
     // 否则 Promise.all 会提前 reject，未完成的副作用仍在后台运行。
     const settled = await Promise.allSettled(
         toolCalls.map(call => executeSingleToolCall(call, context, { depth: 0 })),
     );
-    if (context?.signal?.aborted) {
+    const wasAborted = Boolean(context?.signal?.aborted);
+    if (wasAborted && !context?.preserveCompletedResultsOnAbort) {
         const completedAttachments = settled.flatMap(item =>
             item.status === "fulfilled" ? (item.value.mediaAttachments || []) : [],
         );
         await cleanupMediaAttachments(completedAttachments);
-        throwIfAborted(context.signal);
+        throwIfAborted(context?.signal);
     }
     return settled.map((item, index): ToolResult => {
         const call = toolCalls[index];
         if (item.status === "fulfilled") {
+            // A fulfilled result is authoritative even if cancellation arrived just after
+            // the side effect completed. Keep its media refs so the caller can persist them.
             return {
                 ...item.value,
                 ...(call.toolCallId ? { toolCallId: call.toolCallId } : {}),
@@ -508,7 +521,9 @@ export async function executeToolCalls(toolCalls: ToolCall[], context?: ToolExec
         return {
             name: call.name,
             success: false,
-            error: item.reason instanceof Error ? item.reason.message : String(item.reason || "工具执行失败"),
+            error: wasAborted
+                ? "动作执行期间被中断，是否已经完成无法确认。"
+                : item.reason instanceof Error ? item.reason.message : String(item.reason || "工具执行失败"),
             ...(call.toolCallId ? { toolCallId: call.toolCallId } : {}),
         };
     });
