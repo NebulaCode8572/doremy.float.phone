@@ -2858,7 +2858,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 });
                 // Keep the receipt in its original transcript position. The executor
                 // replaces this provisional status when the actual result settles.
-                pendingNativeToolResultMessageIdsRef.current.set(call.id, msg.id);
+                pendingNativeToolResultMessageIdsRef.current.set(`${cancelledRun.runId}:${call.id}`, msg.id);
             }
         }
         isGeneratingRef.current = false;
@@ -3915,11 +3915,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             toolExecutionId,
                             nativeToolResult: { toolCallId, name, content },
                         };
-                        const pendingId = pendingNativeToolResultMessageIdsRef.current.get(toolCallId);
+                        const pendingKey = `${generationRunId}:${toolCallId}`;
+                        const pendingId = pendingNativeToolResultMessageIdsRef.current.get(pendingKey);
                         if (pendingId) {
                             updateChatMessage(pendingId, patch);
                             setMessages(prev => prev.map(msg => msg.id === pendingId ? { ...msg, ...patch } : msg));
-                            pendingNativeToolResultMessageIdsRef.current.delete(toolCallId);
+                            pendingNativeToolResultMessageIdsRef.current.delete(pendingKey);
                         } else {
                             pushChatMessage({ sessionId: session.id, role: "tool", ...patch });
                         }
@@ -4012,11 +4013,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             toolExecutionId,
                             nativeToolResult: { toolCallId, name, content },
                         };
-                        const pendingId = pendingNativeToolResultMessageIdsRef.current.get(toolCallId);
+                        const pendingKey = `${generationRunId}:${toolCallId}`;
+                        const pendingId = pendingNativeToolResultMessageIdsRef.current.get(pendingKey);
                         if (pendingId) {
                             updateChatMessage(pendingId, patch);
                             setMessages(prev => prev.map(msg => msg.id === pendingId ? { ...msg, ...patch } : msg));
-                            pendingNativeToolResultMessageIdsRef.current.delete(toolCallId);
+                            pendingNativeToolResultMessageIdsRef.current.delete(pendingKey);
                         } else {
                             const msg = pushChatMessage({ sessionId: session.id, role: "tool", ...patch });
                             setMessages(prev => [...prev, msg]);
