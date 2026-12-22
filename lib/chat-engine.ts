@@ -2979,6 +2979,9 @@ async function generateNativeChatCompletion(
             openRouterReasoningDetails: onlineThinkingEnabled ? undefined : result.openRouterReasoningDetails,
             toolCalls: result.toolCalls,
         });
+        // If cancellation interrupted persistence of the assistant tool-call carrier,
+        // do not start any tool side effects or emit orphan tool-result records.
+        throwIfAborted(options?.signal);
         if (afterActionStrip) {
             parts.push({ text: afterActionStrip });
         }
