@@ -941,7 +941,12 @@ async function readSseStream(
         parsedPayloads += 1;
         if (parts.reasoning) {
             reasoningDeltas += 1;
-            await callbacks?.onReasoningDelta?.(parts.reasoning);
+            try {
+                await callbacks?.onReasoningDelta?.(parts.reasoning);
+            } catch (callbackError) {
+                // UI preview/reasoning callbacks must not terminate the model's network stream.
+                console.warn("[ChatStream] reasoning callback failed:", callbackError);
+            }
         }
         if (parts.content) {
             textDeltas += 1;
@@ -952,7 +957,12 @@ async function readSseStream(
                 callbackDeltas += 1;
                 callbackChars += cleanDelta.length;
                 if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
-                await callbacks?.onDelta?.(cleanDelta);
+                try {
+                    await callbacks?.onDelta?.(cleanDelta);
+                } catch (callbackError) {
+                    // The accumulated content is still returned and persisted after the stream completes.
+                    console.warn("[ChatStream] text preview callback failed:", callbackError);
+                }
             }
         }
     };
