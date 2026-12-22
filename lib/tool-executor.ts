@@ -3971,6 +3971,7 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
         let resStatus: number;
         let resText: string;
         let binaryAttachments: MediaAttachment[] | undefined;
+        let pendingAttachments: MediaAttachment[] = [];
 
         if (tool.directFetch ?? true) {
             const controller = new AbortController();
@@ -4008,8 +4009,8 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
                             resText = extracted.summary;
                         } else {
                             const ref = await storeMediaBlob(blob, sniffed.mime, "file");
-                            throwIfAborted(signal);
                             binaryAttachments = [{ type: "file", url: ref, title: "archive.zip" }];
+                            throwIfAborted(signal);
                             resText = "[file: archive.zip]";
                         }
                     } else {
@@ -4017,8 +4018,8 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
                         const category = sniffed.category;
                         const ext = mime.split("/").pop() || "bin";
                         const ref = await storeMediaBlob(blob, mime, category);
-                        throwIfAborted(signal);
                         binaryAttachments = [{ type: category, url: ref, title: `file.${ext}` }];
+                        throwIfAborted(signal);
                         resText = `[${category}: file.${ext}]`;
                     }
                 } else {
@@ -4050,8 +4051,8 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
                                 resText = extracted.summary;
                             } else {
                                 const ref = await storeMediaBlob(blob, sniffed.mime, "file");
-                                throwIfAborted(signal);
                                 binaryAttachments = [{ type: "file", url: ref, title: "archive.zip" }];
+                                throwIfAborted(signal);
                                 resText = "[file: archive.zip]";
                             }
                         } else {
@@ -4059,8 +4060,8 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
                             const category = sniffed.category;
                             const ext = mime.split("/").pop() || "bin";
                             const ref = await storeMediaBlob(blob, mime, category);
-                            throwIfAborted(signal);
                             binaryAttachments = [{ type: category, url: ref, title: `file.${ext}` }];
+                            throwIfAborted(signal);
                             resText = `[${category}: file.${ext}]`;
                         }
                     } else {
@@ -4089,10 +4090,12 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
         }
 
         const { text: processed, attachments } = await replaceBase64WithRefs(resText, signal);
+        pendingAttachments = attachments;
         throwIfAborted(signal);
         const result: ToolResult = { name: tool.name, success: true, data: truncate(processed) };
         if (attachments.length > 0) {
             result.mediaAttachments = attachments;
+            pendingAttachments = [];
             const labels = attachments.map(a => ({ audio: "音频", image: "图片", video: "视频", file: "文件" })[a.type] || "文件");
             const unique = [...new Set(labels)];
             result.data = attachments.length === 1
@@ -4101,7 +4104,11 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
         }
         return result;
     } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") {
+        if (isAbortError(err)) {
+            await cleanupMediaAttachments([
+                ...(binaryAttachments || []),
+                ...pendingAttachments,
+            ]);
             if (signal?.aborted) throw err;
             return { name: tool.name, success: false, error: "REST 工具请求超时（120秒）" };
         }
