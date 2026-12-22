@@ -2842,7 +2842,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     };
 
     const clearStuckGeneration = () => {
-        const cancelledRun = cancelGenerationRun(session.id);
+        cancelGenerationRun(session.id);
         cancelBackgroundGeneration(session.id);
         cancelBailoutKey(`reply:${session.id}`);
         // Native tool execution now records each settled result (or an explicit
