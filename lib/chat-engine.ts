@@ -1712,7 +1712,6 @@ export async function sendLLMToolStreamRequest(
                     try { await reader.cancel(); } catch { /* 已收到完整终止标记 */ }
                     break nativeToolReadLoop;
                 }
-                }
             }
 
             if (streamMode === "raw" && rawFallbackBody.length > 8_000_000) {
