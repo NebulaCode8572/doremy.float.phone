@@ -118,17 +118,22 @@ function isStreamPreviewLineSafe(line: string): boolean {
     return true;
 }
 
-/** 以累计全文计算安全的临时气泡。完整行可定型，尾行可增长；控制块一律等最终解析。 */
+/** 以累计全文计算安全的临时气泡。完整行可定型；控制块一律等最终解析。
+ *  includeTrailing=false 时只返回已收到换行、内容已定型的完整行，未写完的尾行不提前露出，
+ *  避免「先弹一个气泡、再往里一个个填字」；SSE 结束后再把它作为最后一段补进队列。 */
 export function computeStreamPreviewSegments(
     raw: string,
-    options?: { stripXmlTags?: readonly string[]; stripLiterals?: readonly string[] },
+    options?: { stripXmlTags?: readonly string[]; stripLiterals?: readonly string[]; includeTrailing?: boolean },
 ): string[] {
     if (!raw) return [];
+    // cleanStreamText 末尾会 trim 掉换行，先记住原文是否已以换行收尾，
+    // 这样收到换行符的那一帧就能把整段定型为独立气泡，不必等下一行首字。
+    const rawEndsWithNewline = /[\r\n]$/.test(raw);
     let fullText = cleanStreamText(raw, options);
     fullText = fullText.replace(/<(?:think|thinking|thought)(?=\s|>)[^>]*$/i, "");
     const lastNewline = fullText.lastIndexOf("\n");
-    const completed = lastNewline < 0 ? "" : fullText.slice(0, lastNewline);
-    const trailing = lastNewline < 0 ? fullText : fullText.slice(lastNewline + 1);
+    const completed = rawEndsWithNewline ? fullText : (lastNewline < 0 ? "" : fullText.slice(0, lastNewline));
+    const trailing = rawEndsWithNewline ? "" : (lastNewline < 0 ? fullText : fullText.slice(lastNewline + 1));
     const visible: string[] = [];
     let suppressUntil: RegExp | null = null;
 
@@ -149,7 +154,7 @@ export function computeStreamPreviewSegments(
         if (isStreamPreviewLineSafe(line)) visible.push(line);
     }
 
-    if (!suppressUntil && trailing.trim()) {
+    if (!suppressUntil && options?.includeTrailing !== false && trailing.trim()) {
         const markerIndexes = [trailing.indexOf("["), trailing.indexOf("<"), trailing.indexOf("%%")]
             .filter(index => index >= 0);
         const safeEnd = markerIndexes.length ? Math.min(...markerIndexes) : trailing.length;
