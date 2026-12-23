@@ -902,7 +902,7 @@ async function readSseStream(
         parsedPayloads += 1;
         if (parts.reasoning) {
             reasoningDeltas += 1;
-            await callbacks?.onReasoningDelta?.(parts.reasoning);
+            try { await callbacks?.onReasoningDelta?.(parts.reasoning); } catch (error) { console.warn("[stream] reasoning callback failed", error); }
         }
         if (parts.content) {
             textDeltas += 1;
@@ -913,7 +913,7 @@ async function readSseStream(
                 callbackDeltas += 1;
                 callbackChars += cleanDelta.length;
                 if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
-                await callbacks?.onDelta?.(cleanDelta);
+                try { await callbacks?.onDelta?.(cleanDelta); } catch (error) { console.warn("[stream] text callback failed", error); }
             }
         }
     };
@@ -954,7 +954,7 @@ async function readSseStream(
         callbackDeltas += 1;
         callbackChars += finalContent.length;
         if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
-        await callbacks?.onDelta?.(finalContent);
+        try { await callbacks?.onDelta?.(finalContent); } catch (error) { console.warn("[stream] final text callback failed", error); }
     }
     return {
         content,
@@ -1365,7 +1365,7 @@ export async function sendLLMToolStreamRequest(
                     const delta = parseProviderStreamDelta(request.providerKind, data);
                     if (delta.reasoning) {
                         reasoning += delta.reasoning;
-                        await callbacks?.onReasoningDelta?.(delta.reasoning);
+                        try { await callbacks?.onReasoningDelta?.(delta.reasoning); } catch (error) { console.warn("[stream] tool reasoning callback failed", error); }
                     }
                     if (delta.content) {
                         textDeltas += 1;
@@ -1391,11 +1391,11 @@ export async function sendLLMToolStreamRequest(
                                     draft.id = `tool_${Date.now()}_${toolDelta.index}`;
                                     toolDrafts.set(toolDelta.index, draft);
                                 }
-                                await callbacks?.onToolCallStart?.({
+                                try { await callbacks?.onToolCallStart?.({
                                     id: draft.id,
                                     name: draft.name,
                                     index: toolDelta.index,
-                                });
+                                }); } catch (error) { console.warn("[stream] tool-start callback failed", error); }
                             }
                         }
                     }
