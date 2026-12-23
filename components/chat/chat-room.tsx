@@ -2,7 +2,7 @@
 
 import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatMessagePage, loadOlderChatMessagePage, loadChatMessagesAsync, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, getSystemInstructionDisplayContent, createResponseBatchId, createResponseRoundId, getLatestStateValuesAsync, getLatestCharacterStateValuesAsync, compareChatMessages, isSessionStreamingEnabled, resolveChatBackgroundImage, resolveChatUserAvatar } from "@/lib/chat-storage";
-import { cleanStreamText, computeStreamPreviewSegments, stripLiteralTexts, stripXmlTagBlocks } from "@/lib/stream-preview";
+import { cleanStreamText, computeStreamPreviewSegments, stripLiteralTexts, stripXmlTagBlocks, type StreamPreviewSegment } from "@/lib/stream-preview";
 import type { StateValue } from "@/lib/chat-storage";
 import type { ChatMessagePageCursor } from "@/lib/chat-db";
 import { parseStateValues, mergeStateValues } from "@/lib/state-value-parser";
@@ -1164,9 +1164,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [isOfflineGenerating, setIsOfflineGenerating] = useState(false);
     // 流式生成预览：线上（单聊/群聊）与线下各一份，生成中合并刷新，正式消息落库后交接
     const [streamPreview, setStreamPreview] = useState<null | {
-        /** 单聊：按空行定型的分段气泡列表 */
-        texts?: string[];
-        parts?: { characterId: string; characterName: string; texts: string[] }[];
+        /** 单聊：按行定型的分段气泡列表（文字 + 语音条占位） */
+        segments?: StreamPreviewSegment[];
+        parts?: { characterId: string; characterName: string; segments: StreamPreviewSegment[] }[];
     }>(null);
     const [offlineStreamPreview, setOfflineStreamPreview] = useState<null | { content: string; summary: string }>(null);
     const streamAccumRef = useRef(""); // 模型返回的完整正文增量；不做人工逐字播放
@@ -1224,8 +1224,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             return;
         }
         let next: null | {
-            texts?: string[];
-            parts?: { characterId: string; characterName: string; texts: string[] }[];
+            segments?: StreamPreviewSegment[];
+            parts?: { characterId: string; characterName: string; segments: StreamPreviewSegment[] }[];
         } = null;
         let totalBubbles = 0;
         const previewOptions = {
@@ -1241,15 +1241,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 .map(item => ({
                     characterId: item.characterId,
                     characterName: item.characterName,
-                    texts: computeStreamPreviewSegments(item.responseText, previewOptions),
+                    segments: computeStreamPreviewSegments(item.responseText, previewOptions),
                 }))
-                .filter(item => item.texts.length > 0);
-            totalBubbles = parts.reduce((sum, item) => sum + item.texts.length, 0);
+                .filter(item => item.segments.length > 0);
+            totalBubbles = parts.reduce((sum, item) => sum + item.segments.length, 0);
             next = parts.length ? { parts } : null;
         } else {
-            const texts = computeStreamPreviewSegments(raw, previewOptions);
-            totalBubbles = texts.length;
-            next = texts.length ? { texts } : null;
+            const segments = computeStreamPreviewSegments(raw, previewOptions);
+            totalBubbles = segments.length;
+            next = segments.length ? { segments } : null;
         }
         streamTargetBubbleCountRef.current = totalBubbles;
 
@@ -1275,15 +1275,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             const visibleParts: typeof next.parts = [];
             for (const part of next.parts) {
                 if (left <= 0) break;
-                const texts = part.texts.slice(0, left);
-                left -= texts.length;
-                if (texts.length) visibleParts.push({ ...part, texts });
+                const segs = part.segments.slice(0, left);
+                left -= segs.length;
+                if (segs.length) visibleParts.push({ ...part, segments: segs });
             }
             shown = visibleParts.length > 0;
             setStreamPreview(shown ? { parts: visibleParts } : null);
-        } else if (next?.texts) {
+        } else if (next?.segments) {
             shown = visibleCount > 0;
-            setStreamPreview(shown ? { texts: next.texts.slice(0, visibleCount) } : null);
+            setStreamPreview(shown ? { segments: next.segments.slice(0, visibleCount) } : null);
         } else {
             setStreamPreview(null);
         }
@@ -5509,21 +5509,33 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const streamHandoverIds = useMemo(() => {
         const baseline = streamBaselineIdsRef.current;
         if (!streamPreview || !baseline) return new Set<string>();
-        const previewTexts = session.isGroup
-            ? (streamPreview.parts || []).flatMap(part => part.texts)
-            : (streamPreview.texts || []);
-        if (previewTexts.length === 0) return new Set<string>();
+        const previewSegments = session.isGroup
+            ? (streamPreview.parts || []).flatMap(part => part.segments)
+            : (streamPreview.segments || []);
+        if (previewSegments.length === 0) return new Set<string>();
         const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
         const ids = new Set<string>();
         let previewIndex = 0;
         for (const message of messages) {
-            if (baseline.has(message.id) || message.role !== "assistant" || message.mediaType) continue;
+            if (baseline.has(message.id) || message.role !== "assistant") continue;
+            const expected = previewSegments[previewIndex];
+            if (!expected) break;
+            // 语音条在预览里占一个气泡位：落库语音条与预览占位对齐时由占位顶着，
+            // 避免交接那一帧语音条抢在预览气泡中间冒出来。
+            if (message.mediaType === "audio") {
+                if (expected.kind === "audio") {
+                    ids.add(message.id);
+                    previewIndex += 1;
+                }
+                continue;
+            }
+            if (message.mediaType || expected.kind !== "text") continue;
             const content = normalize(cleanStreamText(message.content || "", {
                 stripXmlTags: streamPreviewTagConfig.online,
                 stripLiterals: streamPreviewTagConfig.stripTexts,
             }));
-            if (!content || previewIndex >= previewTexts.length) continue;
-            if (content === normalize(previewTexts[previewIndex])) {
+            if (!content) continue;
+            if (content === normalize(expected.text)) {
                 ids.add(message.id);
                 previewIndex += 1;
             }
@@ -6835,49 +6847,65 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         </div>
                     );
                 })}
-                {/* 流式生成预览：生成中实时显示原文增量，结束后由正式消息替换 */}
-                {!offlineMode && streamPreview && (
-                    <div className="chat-stream-preview" data-ui="stream-preview">
-                        {session.isGroup && streamPreview.parts && streamPreview.parts.length > 0 ? (
-                            /* 已定型的整段按 1.4s 节奏逐条放出，每条气泡一次性完整出现，像真人连发微信 */
-                            streamPreview.parts.map((part, i) => {
-                                const senderChar = groupCharMap.get(part.characterId) || character;
-                                return part.texts.map((segText, j) => (
-                                    <div key={`stream-${part.characterId}-${i}-${j}`} className="chat-msg-wrapper" data-role="assistant">
-                                        <div className="chat-msg-avatar flex flex-col items-center gap-1 shrink-0">
-                                            <div className="w-[40px] h-[40px] rounded-[20px] bg-[var(--c-input)] overflow-hidden">
-                                                {senderChar?.avatar ? <img src={senderChar.avatar} className="w-full h-full object-cover" alt="" /> : <ChatFallbackAvatar />}
-                                            </div>
-                                        </div>
-                                        <div className="chat-msg-content-wrap flex flex-col min-w-0 max-w-[70%]">
-                                            <span className="chat-group-sender-name">{part.characterName}</span>
-                                            <div className="chat-bubble-role-assistant chat-stream-bubble break-words rounded-md px-3 py-2">
-                                                {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿 */}
-                                                <div className="whitespace-pre-wrap break-words">{segText}</div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                ));
-                            })
-                        ) : streamPreview.texts && streamPreview.texts.length > 0 ? (
-                            streamPreview.texts.map((segText, j) => (
-                                <div key={`stream-seg-${j}`} className="chat-msg-wrapper" data-role="assistant">
-                                    <div className="chat-msg-avatar flex flex-col items-center gap-1 shrink-0">
-                                        <div className="w-[40px] h-[40px] rounded-[20px] bg-[var(--c-input)] overflow-hidden">
-                                            {character?.avatar ? <img src={character.avatar} className="w-full h-full object-cover" alt="" /> : <ChatFallbackAvatar />}
-                                        </div>
-                                    </div>
-                                    <div className="chat-msg-content-wrap flex flex-col min-w-0 max-w-[70%]">
-                                        <div className="chat-bubble-role-assistant chat-stream-bubble break-words rounded-md px-3 py-2">
-                                            {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿 */}
-                                            <div className="whitespace-pre-wrap break-words">{segText}</div>
-                                        </div>
+                {/* 流式生成预览：已定型的整段按 1.4s 节奏逐条放出；语音条也占同一队列，交接时不乱插 */}
+                {!offlineMode && streamPreview && (() => {
+                    const renderPreviewBubble = (
+                        seg: StreamPreviewSegment,
+                        key: string,
+                        senderAvatar?: string | null,
+                        senderName?: string,
+                    ) => {
+                        const barCount = seg.kind === "audio" ? Math.min(Math.max(4, Math.round(seg.duration / 2)), 9) : 0;
+                        const barCenter = (barCount - 1) / 2;
+                        return (
+                            <div key={key} className="chat-msg-wrapper" data-role="assistant">
+                                <div className="chat-msg-avatar flex flex-col items-center gap-1 shrink-0">
+                                    <div className="w-[40px] h-[40px] rounded-[20px] bg-[var(--c-input)] overflow-hidden">
+                                        {senderAvatar ? <img src={senderAvatar} className="w-full h-full object-cover" alt="" /> : <ChatFallbackAvatar />}
                                     </div>
                                 </div>
-                            ))
-                        ) : null}
-                    </div>
-                )}
+                                <div className="chat-msg-content-wrap flex flex-col min-w-0 max-w-[70%]">
+                                    {senderName && <span className="chat-group-sender-name">{senderName}</span>}
+                                    {seg.kind === "audio" ? (
+                                        /* 静态语音条占位：外观与最终 VoiceMessageBubble 一致，音频在正式落库后点击合成 */
+                                        <div className="chat-bubble-role-assistant chat-bubble-media rounded-md break-words">
+                                            <div className="voice-msg-bubble" style={{ minWidth: `${Math.min(60 + seg.duration * 8, 220)}px` }}>
+                                                <div className="voice-msg-icon-shell">
+                                                    <div className="voice-msg-icon">
+                                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+                                                    </div>
+                                                </div>
+                                                <div className="voice-msg-bars">
+                                                    {Array.from({ length: barCount }, (_, i) => (
+                                                        <div key={i} className="voice-msg-bar" style={{ height: `${Math.max(6, Math.round(15 - Math.abs(i - barCenter) * 2.2))}px` }} />
+                                                    ))}
+                                                </div>
+                                                <span className="voice-msg-dur">{seg.duration}"</span>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div className="chat-bubble-role-assistant chat-stream-bubble break-words rounded-md px-3 py-2">
+                                            {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿 */}
+                                            <div className="whitespace-pre-wrap break-words">{seg.text}</div>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        );
+                    };
+                    return (
+                        <div className="chat-stream-preview" data-ui="stream-preview">
+                            {session.isGroup && streamPreview.parts && streamPreview.parts.length > 0
+                                ? streamPreview.parts.flatMap((part, i) => {
+                                    const senderChar = groupCharMap.get(part.characterId) || character;
+                                    return part.segments.map((seg, j) =>
+                                        renderPreviewBubble(seg, `stream-${part.characterId}-${i}-${j}`, senderChar?.avatar, part.characterName));
+                                })
+                                : streamPreview.segments?.map((seg, j) =>
+                                    renderPreviewBubble(seg, `stream-seg-${j}`, character?.avatar))}
+                        </div>
+                    );
+                })()}
                 {/* Scroll anchor: browser keeps this in view when content above changes height */}
                 <div style={{ overflowAnchor: 'auto', height: 1 }} />
             </div>

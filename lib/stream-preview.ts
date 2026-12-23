@@ -118,23 +118,61 @@ function isStreamPreviewLineSafe(line: string): boolean {
     return true;
 }
 
+/** 预览气泡：文字或语音条占位。语音条与文字共用同一个 1.4s 放出队列，
+ *  保证预览顺序、位置与正式落库消息一致，交接时不会突然在中间插进一条语音。 */
+export type StreamPreviewSegment =
+    | { kind: "text"; text: string }
+    | { kind: "audio"; label: string; duration: number };
+
+const AUDIO_DIRECTIVE_RE = /\[语音条\s*[：:]\s*([^\]\r\n]+)\]/g;
+const AUDIO_TOKEN_RE = /\x02AUDIO(\d+)\x02/g;
+
+/** 把净化后的单行展开为一条或多条预览气泡，保留语音条在原行中的位置。 */
+function expandPreviewSegments(line: string, audioDirectives: readonly string[]): StreamPreviewSegment[] {
+    const out: StreamPreviewSegment[] = [];
+    let last = 0;
+    for (const match of line.matchAll(AUDIO_TOKEN_RE)) {
+        const index = match.index ?? 0;
+        const before = line.slice(last, index).trim();
+        if (before) out.push({ kind: "text", text: before });
+        const label = audioDirectives[Number(match[1])];
+        if (label) {
+            // 与最终 VoiceMessageBubble 的时长估算对齐（双语时只按原文计）
+            const speechText = label.includes("|") ? label.split("|")[0].trim() : label;
+            out.push({ kind: "audio", label, duration: Math.max(2, Math.ceil(speechText.length / 4)) });
+        }
+        last = index + match[0].length;
+    }
+    const after = line.slice(last).trim();
+    if (after) out.push({ kind: "text", text: after });
+    return out;
+}
+
 /** 以累计全文计算安全的临时气泡。完整行可定型；控制块一律等最终解析。
  *  includeTrailing=false 时只返回已收到换行、内容已定型的完整行，未写完的尾行不提前露出，
- *  避免「先弹一个气泡、再往里一个个填字」；SSE 结束后再把它作为最后一段补进队列。 */
+ *  避免「先弹一个气泡、再往里一个个填字」；SSE 结束后再把它作为最后一段补进队列。
+ *  完成的 [语音条:...] 以占位气泡参与同一节奏，未闭合的仍静默隐藏。 */
 export function computeStreamPreviewSegments(
     raw: string,
     options?: { stripXmlTags?: readonly string[]; stripLiterals?: readonly string[]; includeTrailing?: boolean },
-): string[] {
+): StreamPreviewSegment[] {
     if (!raw) return [];
+    // 先保护完整语音条指令：cleanStreamText 会隐藏媒体标签，这里换成占位符，
+    // 让语音条作为独立气泡按原顺序进入预览队列；不完整的 [语音条:... 仍由 cleanStreamText 隐去。
+    const audioDirectives: string[] = [];
+    const guardedRaw = raw.replace(AUDIO_DIRECTIVE_RE, (_match, label: string) => {
+        const index = audioDirectives.push(label.trim()) - 1;
+        return `\x02AUDIO${index}\x02`;
+    });
     // cleanStreamText 末尾会 trim 掉换行，先记住原文是否已以换行收尾，
     // 这样收到换行符的那一帧就能把整段定型为独立气泡，不必等下一行首字。
-    const rawEndsWithNewline = /[\r\n]$/.test(raw);
-    let fullText = cleanStreamText(raw, options);
+    const rawEndsWithNewline = /[\r\n]$/.test(guardedRaw);
+    let fullText = cleanStreamText(guardedRaw, options);
     fullText = fullText.replace(/<(?:think|thinking|thought)(?=\s|>)[^>]*$/i, "");
     const lastNewline = fullText.lastIndexOf("\n");
     const completed = rawEndsWithNewline ? fullText : (lastNewline < 0 ? "" : fullText.slice(0, lastNewline));
     const trailing = rawEndsWithNewline ? "" : (lastNewline < 0 ? fullText : fullText.slice(lastNewline + 1));
-    const visible: string[] = [];
+    const visible: StreamPreviewSegment[] = [];
     let suppressUntil: RegExp | null = null;
 
     for (const rawLine of completed.split(/\r?\n/)) {
@@ -151,7 +189,7 @@ export function computeStreamPreviewSegments(
             if (closeAt < 0 || closeAt <= openAt) suppressUntil = opened.close;
             continue;
         }
-        if (isStreamPreviewLineSafe(line)) visible.push(line);
+        if (isStreamPreviewLineSafe(line)) visible.push(...expandPreviewSegments(line, audioDirectives));
     }
 
     if (!suppressUntil && options?.includeTrailing !== false && trailing.trim()) {
@@ -159,7 +197,7 @@ export function computeStreamPreviewSegments(
             .filter(index => index >= 0);
         const safeEnd = markerIndexes.length ? Math.min(...markerIndexes) : trailing.length;
         const safeTail = trailing.slice(0, safeEnd).trim();
-        if (safeTail && isStreamPreviewLineSafe(safeTail)) visible.push(safeTail);
+        if (safeTail && isStreamPreviewLineSafe(safeTail)) visible.push(...expandPreviewSegments(safeTail, audioDirectives));
     }
     return visible;
 }
