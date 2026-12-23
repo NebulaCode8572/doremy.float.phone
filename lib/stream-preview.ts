@@ -43,15 +43,15 @@ export function splitStreamPreviewSegments(text: string): string[] {
     const atom = String.fromCharCode(2);
     const voiceBlocks: string[] = [];
     const guarded = text.replace(
-        /(?:<字幕>[\\s\\S]*?<\\/字幕>\\s*)?<[语語]音[^>]*>[\\s\\S]*?<\\/\\s*[语語]音\\s*>(?:\\s*<字幕>[\\s\\S]*?<\\/字幕>)?/g,
+        /(?:<字幕>[\s\S]*?<\/字幕>\s*)?<[语語]音[^>]*>[\s\S]*?<\/\s*[语語]音\s*>(?:\s*<字幕>[\s\S]*?<\/字幕>)?/g,
         match => {
             const index = voiceBlocks.push(match) - 1;
-            return `\\n${atom}${index}${atom}\\n`;
+            return `\n${atom}${index}${atom}\n`;
         },
     );
-    const atomPattern = new RegExp(`${atom}(\\\\d+)${atom}`, "g");
+    const atomPattern = new RegExp(`${atom}(\\d+)${atom}`, "g");
     return guarded
-        .split(/(?:\\r\\n|\\r|\\n|\\u2028|\\u2029)+/)
+        .split(/(?:\r\n|\r|\n|\u2028|\u2029)+/)
         .map(segment => segment.trim())
         .filter(Boolean)
         .map(segment => segment.replace(atomPattern, (_match, index: string) => voiceBlocks[Number(index)] ?? ""))
