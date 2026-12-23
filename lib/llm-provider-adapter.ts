@@ -522,6 +522,13 @@ function buildOpenAICompatibleRequest(
         }),
         ...buildSamplingBody(preset),
     };
+    // DeepSeek Flash defaults to high-effort thinking, which streams only
+    // reasoning_content until the final answer starts. Keep ordinary chat
+    // responsive by explicitly requesting non-thinking mode for direct
+    // DeepSeek Flash API configurations. Other providers/models are untouched.
+    if (isDeepSeekFlashForRequest(config, baseUrl)) {
+        body.thinking = { type: "disabled" };
+    }
     if (
         options.maxTokens
         && options.maxTokens > 0
@@ -547,6 +554,14 @@ function buildOpenAICompatibleRequest(
         providerKind: "openai-compatible",
         messagesForLog: messages.map(messageForLog),
     };
+}
+
+function isDeepSeekFlashForRequest(config: ApiConfig, baseUrl: string): boolean {
+    const provider = config.provider.toLowerCase();
+    const model = config.defaultModel.toLowerCase().split("/").pop() ?? "";
+    const endpoint = baseUrl.toLowerCase();
+    const directDeepSeek = provider === "deepseek" || endpoint.includes("api.deepseek.com");
+    return directDeepSeek && model === "deepseek-flash";
 }
 
 function shouldEchoReasoningContent(config: ApiConfig): boolean {
