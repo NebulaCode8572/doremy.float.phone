@@ -458,6 +458,10 @@ function cancelOfflineGenerationRun(sessionId: string): boolean {
 
 const TIME_GAP = 1 * 60 * 1000;
 
+/** 流式预览里「新气泡」之间的间隔，模拟人连续发两条消息的自然节奏。
+ *  只控制新气泡何时出现；正在打字的最后一条气泡仍随模型 SSE 增量实时增长。 */
+const STREAM_BUBBLE_INTERVAL_MS = 1400;
+
 /**
  * 通话分组的兜底边界：相邻两条消息间隔超过它，就认为这次通话已经结束。
  *
@@ -1170,6 +1174,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const streamPreviewDirtyRef = useRef(false);
     const streamBaselineIdsRef = useRef<Set<string> | null>(null);
     const streamPreviewShownRef = useRef(false);
+    const streamRevealTimerRef = useRef<number | null>(null);
+    const streamRevealedBubbleCountRef = useRef(0);
+    const streamLastBubbleAtRef = useRef(0);
     const offlineStreamAccumRef = useRef("");
 
     // 预览只节流界面刷新，不改变模型真实生成速度；每次始终按累计全文重算。
@@ -1178,18 +1185,33 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             window.clearTimeout(streamPreviewTimerRef.current);
             streamPreviewTimerRef.current = null;
         }
+        if (streamRevealTimerRef.current !== null) {
+            window.clearTimeout(streamRevealTimerRef.current);
+            streamRevealTimerRef.current = null;
+        }
         streamAccumRef.current = "";
         streamPreviewDirtyRef.current = false;
         streamBaselineIdsRef.current = null;
         streamPreviewShownRef.current = false;
+        streamRevealedBubbleCountRef.current = 0;
+        streamLastBubbleAtRef.current = 0;
     };
-    const publishStreamPreview = () => {
+    const publishStreamPreview = (forceAll = false) => {
         streamPreviewDirtyRef.current = false;
+        if (streamRevealTimerRef.current !== null) {
+            window.clearTimeout(streamRevealTimerRef.current);
+            streamRevealTimerRef.current = null;
+        }
         const raw = streamAccumRef.current;
         if (!raw.trim()) {
             setStreamPreview(null);
             return;
         }
+        let next: null | {
+            texts?: string[];
+            parts?: { characterId: string; characterName: string; texts: string[] }[];
+        } = null;
+        let totalBubbles = 0;
         if (session.isGroup) {
             const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
             const rawParts = parseGroupChatResponse(raw, nameToId);
@@ -1201,13 +1223,56 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     texts: computeStreamPreviewSegments(item.responseText, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts }),
                 }))
                 .filter(item => item.texts.length > 0);
-            if (parts.length) streamPreviewShownRef.current = true;
-            setStreamPreview(parts.length ? { parts } : null);
+            totalBubbles = parts.reduce((sum, item) => sum + item.texts.length, 0);
+            next = parts.length ? { parts } : null;
         } else {
             const texts = computeStreamPreviewSegments(raw, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts });
-            if (texts.length) streamPreviewShownRef.current = true;
-            setStreamPreview(texts.length ? { texts } : null);
+            totalBubbles = texts.length;
+            next = texts.length ? { texts } : null;
         }
+
+        const now = Date.now();
+        let visibleCount = streamRevealedBubbleCountRef.current;
+        if (forceAll) {
+            visibleCount = totalBubbles;
+        } else if (totalBubbles > 0) {
+            // 新气泡按「人连续发两条消息」的节奏放出；最后一条气泡内部仍随增量实时打字。
+            if (visibleCount === 0) {
+                visibleCount = 1;
+                streamLastBubbleAtRef.current = now;
+            } else if (visibleCount < totalBubbles && now - streamLastBubbleAtRef.current >= STREAM_BUBBLE_INTERVAL_MS) {
+                visibleCount += 1;
+                streamLastBubbleAtRef.current = now;
+            }
+            if (visibleCount < totalBubbles) {
+                const wait = Math.max(60, STREAM_BUBBLE_INTERVAL_MS - (now - streamLastBubbleAtRef.current));
+                streamRevealTimerRef.current = window.setTimeout(() => {
+                    streamRevealTimerRef.current = null;
+                    if (streamAccumRef.current.trim()) publishStreamPreview();
+                }, wait);
+            }
+        }
+        streamRevealedBubbleCountRef.current = visibleCount;
+
+        let shown = false;
+        if (next?.parts) {
+            let left = visibleCount;
+            const visibleParts: typeof next.parts = [];
+            for (const part of next.parts) {
+                if (left <= 0) break;
+                const texts = part.texts.slice(0, left);
+                left -= texts.length;
+                if (texts.length) visibleParts.push({ ...part, texts });
+            }
+            shown = visibleParts.length > 0;
+            setStreamPreview(shown ? { parts: visibleParts } : null);
+        } else if (next?.texts) {
+            shown = visibleCount > 0;
+            setStreamPreview(shown ? { texts: next.texts.slice(0, visibleCount) } : null);
+        } else {
+            setStreamPreview(null);
+        }
+        if (shown) streamPreviewShownRef.current = true;
     };
     const queueStreamDelta = (delta: string) => {
         if (!delta) return;
@@ -1227,7 +1292,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             window.clearTimeout(streamPreviewTimerRef.current);
             streamPreviewTimerRef.current = null;
         }
-        if (streamPreviewDirtyRef.current) publishStreamPreview();
+        // 流结束时立刻补齐尚未按节奏放出的气泡，保证预览与最终落库消息一致。
+        if (streamAccumRef.current.trim()) publishStreamPreview(true);
     };
     // 线下模式流式预览解析的 rAF 合并帧（独立于线上，避免互相干扰）
     const offlineStreamFrameRef = useRef(0);
@@ -2235,13 +2301,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         followStreamScroll();
     }, [streamPreview, offlineStreamPreview, offlineMode, followStreamScroll]);
 
-    // 卸载时清理挂起的流式预览 rAF 帧，防止切会话后回调残留触发 setState
+    // 卸载时清理挂起的流式预览定时器与 rAF 帧，防止切会话后回调残留触发 setState
     useEffect(() => {
         return () => {
             if (streamPreviewTimerRef.current !== null) window.clearTimeout(streamPreviewTimerRef.current);
+            if (streamRevealTimerRef.current !== null) window.clearTimeout(streamRevealTimerRef.current);
             if (offlineStreamFrameRef.current) cancelAnimationFrame(offlineStreamFrameRef.current);
             if (streamFollowRef.current) cancelAnimationFrame(streamFollowRef.current);
             streamPreviewTimerRef.current = null;
+            streamRevealTimerRef.current = null;
             offlineStreamFrameRef.current = 0;
             streamFollowRef.current = 0;
         };

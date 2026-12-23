@@ -806,7 +806,9 @@ function throwIfSseStreamError(parser: ReturnType<typeof createSseJsonParser>): 
 function createStreamingTimestampStripper() {
     // 只暂存「看起来像尚未收完的括号时间戳」的尾部，不再固定扣住 64 个正文字符。
     // 普通正文会在当前 SSE 增量到达时立即交给 UI；完整时间戳由统一净化器剥除。
-    const partialTimestamp = /^[（(\[【]\s*\d{1,4}(?:[-/年]\d{0,2}(?:[-/月]\d{0,2}日?)?)?(?:[ T]\d{0,2}(?::\d{0,2}(?::\d{0,2})?)?)?(?:\s*[^)）\]】\r\n]*)?$/;
+    // 同时暂存「带括号」和「行首裸日期 / 今天 HH:mm」这类尚未收完的时间戳前缀，
+    // 避免流式碎片阶段先露出 `(14`、`今天 14:3` 再被下一帧抹掉。
+    const partialTimestamp = /^(?:[（(\[【]\s*)?(?:今天|今日|昨天|昨日|明天|明日)?\s*\d{0,4}(?:[-/年.]\d{0,2}(?:[-/月.]\d{0,2}日?)?)?(?:[ T]\d{0,2}(?::\d{0,2}(?::\d{0,2})?)?)?(?:\s*[^)）\]】\r\n]*)?$/;
     const maxPending = 64;
     let pending = "";
     return {
@@ -831,6 +833,15 @@ function createStreamingTimestampStripper() {
                     pending = candidate;
                     return stripHallucinatedTimestamps(emit);
                 }
+            }
+            // 行首没有括号的时间戳前缀：只暂存最后一个换行之后的片段。
+            const lastBreak = Math.max(pending.lastIndexOf("\n"), pending.lastIndexOf("\r"));
+            const head = lastBreak >= 0 ? pending.slice(0, lastBreak + 1) : "";
+            const tail = lastBreak >= 0 ? pending.slice(lastBreak + 1) : pending;
+            if (tail.length <= maxPending && /^(?:今天|今日|昨天|昨日|明天|明日)?\s*\d{0,4}(?:[-/年.]\d{0,2}(?:[-/月.]\d{0,2}日?)?)?(?:[ T]\d{0,2}(?::\d{0,2}(?::\d{0,2})?)?)?$/.test(tail)) {
+                const emit = head;
+                pending = tail;
+                return stripHallucinatedTimestamps(emit);
             }
             const emit = pending;
             pending = "";
