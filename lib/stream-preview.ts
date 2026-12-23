@@ -100,6 +100,65 @@ export function splitStreamPreviewSegments(text: string): string[] {
         .filter(Boolean);
 }
 
+const STREAM_BLOCK_RULES: Array<{ open: RegExp; close: RegExp }> = [
+    { open: /\[\[ACTION:CONTRACT\b/i, close: /\]\]/ },
+    { open: /\[\[(?:FS_)?DIARY_START/i, close: /\[\[(?:FS_)?DIARY_END\]\]/i },
+    { open: /\[html\]/i, close: /\[\/html\]/i },
+    { open: /<[语語]音[^>]*>/, close: /<\/\s*[语語]音\s*>/ },
+    { open: /<字幕>/, close: /<\/字幕>/ },
+    { open: /<翻译>/, close: /<\/翻译>/ },
+];
+
+function isStreamPreviewLineSafe(line: string): boolean {
+    if (!line) return false;
+    if (line.includes("[[")) return false;
+    if (/^\[schedule_message\s*\|/i.test(line)) return false;
+    if (/%%BILINGUAL%%|%%TRANS%%/i.test(line)) return false;
+    if (/<\/?(?:[语語]音|字幕|翻译|原文|译文|think|thinking|thought)\b/i.test(line)) return false;
+    return true;
+}
+
+/** 以累计全文计算安全的临时气泡。完整行可定型，尾行可增长；控制块一律等最终解析。 */
+export function computeStreamPreviewSegments(
+    raw: string,
+    options?: { stripXmlTags?: readonly string[]; stripLiterals?: readonly string[] },
+): string[] {
+    if (!raw) return [];
+    let fullText = cleanStreamText(raw, options);
+    fullText = fullText.replace(/<(?:think|thinking|thought)(?=\s|>)[^>]*$/i, "");
+    const lastNewline = fullText.lastIndexOf("\n");
+    const completed = lastNewline < 0 ? "" : fullText.slice(0, lastNewline);
+    const trailing = lastNewline < 0 ? fullText : fullText.slice(lastNewline + 1);
+    const visible: string[] = [];
+    let suppressUntil: RegExp | null = null;
+
+    for (const rawLine of completed.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (suppressUntil) {
+            if (suppressUntil.test(line)) suppressUntil = null;
+            continue;
+        }
+        const opened = STREAM_BLOCK_RULES.find(rule => rule.open.test(line));
+        if (opened) {
+            const openAt = line.search(opened.open);
+            const closeAt = line.search(opened.close);
+            if (closeAt < 0 || closeAt <= openAt) suppressUntil = opened.close;
+            continue;
+        }
+        if (isStreamPreviewLineSafe(line)) visible.push(line);
+    }
+
+    if (!suppressUntil && trailing.trim()) {
+        const markerIndexes = [trailing.indexOf("["), trailing.indexOf("<"), trailing.indexOf("%%")]
+            .filter(index => index >= 0);
+        const safeEnd = markerIndexes.length ? Math.min(...markerIndexes) : trailing.length;
+        const safeTail = trailing.slice(0, safeEnd).trim();
+        if (safeTail && isStreamPreviewLineSafe(safeTail)) visible.push(safeTail);
+    }
+    return visible;
+}
+
 /** 剥掉不在气泡正文里展示的协议标签，保留对话正文（含群聊 [角色名]: 前缀）。
  *  stripXmlTags：额外剥掉的配置型 XML 标签块（如预设的线上思维链标签）；
  *  stripLiterals：按字面量直接删除的文本片段（预设 strip_texts，与引擎最终清洗对齐）。
