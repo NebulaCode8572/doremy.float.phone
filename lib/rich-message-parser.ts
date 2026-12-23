@@ -727,13 +727,31 @@ export function parseAIResponse(rawText: string, previousState: StateValue[]): P
     // 2.5. Merge [引用:...] with following reply text even if separated by newlines
     const mergedText = postCleaned.replace(/(\[引用[：:][^\]]+\])\s*\n+\s*/g, "$1");
 
-    // 2.6. Collapse blank lines around [表情包:...] so stickers stay in the same segment as adjacent text
+    // 2.6. Collapse blank lines around [表情包:...] so stickers stay in the same segment as adjacent text.
     const stickerMerged = mergedText
         .replace(/\n\n+(?=\[表情包[：:][^\]]+\])/g, "\n")
         .replace(/(\[表情包[：:][^\]]+\])\n\n+/g, "$1\n");
 
-    // 3. Split by double newlines (placeholders still in place)
-    const segments = stickerMerged.split(/\n\n+/).map(s => s.trim()).filter(Boolean);
+    // 2.7. Keep voice + adjacent subtitle payloads atomic while splitting explicit message lines.
+    // This mirrors the chat contract: line breaks are bubble boundaries; ordinary spaces are not.
+    const voiceAtoms: string[] = [];
+    const atomMarker = String.fromCharCode(2);
+    const voiceProtected = stickerMerged.replace(
+        /(?:<字幕>[\s\S]*?<\/字幕>\s*)?<[语語]音[^>]*>[\s\S]*?<\/\s*[语語]音\s*>(?:\s*<字幕>[\s\S]*?<\/字幕>)?/g,
+        match => {
+            const index = voiceAtoms.push(match) - 1;
+            return `${atomMarker}${index}${atomMarker}`;
+        },
+    );
+    const atomPattern = new RegExp(`${atomMarker}(\\d+)${atomMarker}`, "g");
+
+    // 3. Split on explicit line breaks, not blank lines: each authored line is one chat bubble.
+    const segments = voiceProtected
+        .split(/(?:\r\n|\r|\n|\u2028|\u2029)+/)
+        .map(s => s.trim())
+        .filter(Boolean)
+        .map(s => s.replace(atomPattern, (_match, index: string) => voiceAtoms[Number(index)] ?? ""))
+        .filter(Boolean);
 
     // 4. Parse each segment
     const parts: ParsedMessagePart[] = [];
