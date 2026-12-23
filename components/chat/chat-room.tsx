@@ -6867,8 +6867,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                 <div className="chat-msg-content-wrap flex flex-col min-w-0 max-w-[70%]">
                                     {senderName && <span className="chat-group-sender-name">{senderName}</span>}
                                     {seg.kind === "audio" ? (
-                                        /* 静态语音条占位：外观与最终 VoiceMessageBubble 一致，音频在正式落库后点击合成 */
-                                        <div className="chat-bubble-role-assistant chat-bubble-media rounded-md break-words">
+                                        /* 静态语音条占位：容器类名与真实 audio 消息完全一致（audio 不在 CHAT_MEDIA_BUBBLE_TYPES 里，
+                                           不能加 chat-bubble-media，否则预览期透明、落库瞬间才「上色」） */
+                                        <div className="chat-bubble-role-assistant rounded-md break-words">
                                             <div className="voice-msg-bubble" style={{ minWidth: `${Math.min(60 + seg.duration * 8, 220)}px` }}>
                                                 <div className="voice-msg-icon-shell">
                                                     <div className="voice-msg-icon">
@@ -6884,7 +6885,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             </div>
                                         </div>
                                     ) : (
-                                        <div className="chat-bubble-role-assistant chat-stream-bubble break-words rounded-md px-3 py-2">
+                                        <div className="chat-bubble-role-assistant rounded-md break-words">
                                             {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿 */}
                                             <div className="whitespace-pre-wrap break-words">{seg.text}</div>
                                         </div>
