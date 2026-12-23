@@ -913,7 +913,7 @@ async function readSseStream(
                 callbackDeltas += 1;
                 callbackChars += cleanDelta.length;
                 if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
-                try { try { await callbacks?.onDelta?.(cleanDelta); } catch (error) { console.warn("[stream] text callback failed", error); } } catch (error) { console.warn("[stream] text callback failed", error); }
+                try { await callbacks?.onDelta?.(cleanDelta); } catch (error) { console.warn("[stream] text callback failed", error); }
             }
         }
     };
@@ -954,7 +954,7 @@ async function readSseStream(
         callbackDeltas += 1;
         callbackChars += finalContent.length;
         if (firstCallbackMs === null) firstCallbackMs = Math.round(performance.now() - streamStartedAt);
-        try { try { await callbacks?.onDelta?.(finalContent); } catch (error) { console.warn("[stream] final text callback failed", error); } } catch (error) { console.warn("[stream] final text callback failed", error); }
+        try { await callbacks?.onDelta?.(finalContent); } catch (error) { console.warn("[stream] final text callback failed", error); }
     }
     return {
         content,
