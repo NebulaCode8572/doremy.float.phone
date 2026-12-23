@@ -2177,7 +2177,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // 卸载时清理挂起的流式预览 rAF 帧，防止切会话后回调残留触发 setState
     useEffect(() => {
         return () => {
-            if (streamParseFrameRef.current) cancelAnimationFrame(streamParseFrameRef.current);
+            if (streamParseFrameRef.current) clearTimeout(streamParseFrameRef.current);
             if (offlineStreamFrameRef.current) cancelAnimationFrame(offlineStreamFrameRef.current);
             if (streamFollowRef.current) cancelAnimationFrame(streamFollowRef.current);
             streamParseFrameRef.current = 0;
@@ -3387,7 +3387,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             streamAccumRef.current += delta;
                             // 群聊全文解析较重：合并到 rAF 下一帧执行，避免一帧多段增量重复解析
                             if (streamParseFrameRef.current) return;
-                            streamParseFrameRef.current = window.requestAnimationFrame(() => {
+                            streamParseFrameRef.current = window.setTimeout(() => {
                                 streamParseFrameRef.current = 0;
                                 if (!isCurrentGeneration()) return;
                                 const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
@@ -3400,11 +3400,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                         texts: splitStreamPreviewSegments(cleanStreamText(item.responseText, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })),
                                     }));
                                 setStreamPreview({ parts });
-                            });
+                            }, 60);
                         },
                         onTextPart: () => {
                             if (streamParseFrameRef.current) {
-                                cancelAnimationFrame(streamParseFrameRef.current);
+                                clearTimeout(streamParseFrameRef.current);
                                 streamParseFrameRef.current = 0;
                             }
                             streamAccumRef.current = "";
@@ -3434,15 +3434,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             streamAccumRef.current += delta;
                             // 预览更新合并到 rAF 下一帧：每帧最多一次全文净化+setState，避免高频增量卡顿
                             if (streamParseFrameRef.current) return;
-                            streamParseFrameRef.current = window.requestAnimationFrame(() => {
+                            streamParseFrameRef.current = window.setTimeout(() => {
                                 streamParseFrameRef.current = 0;
                                 if (!isCurrentGeneration()) return;
                                 setStreamPreview({ texts: splitStreamPreviewSegments(cleanStreamText(streamAccumRef.current, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })) });
-                            });
+                            }, 60);
                         },
                         onTextPart: () => {
                             if (streamParseFrameRef.current) {
-                                cancelAnimationFrame(streamParseFrameRef.current);
+                                clearTimeout(streamParseFrameRef.current);
                                 streamParseFrameRef.current = 0;
                             }
                             streamAccumRef.current = "";
@@ -3734,7 +3734,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         streamAccumRef.current += delta;
                         // 群聊全文解析较重：合并到 rAF 下一帧执行，避免一帧多段增量重复解析
                         if (streamParseFrameRef.current) return;
-                        streamParseFrameRef.current = window.requestAnimationFrame(() => {
+                        streamParseFrameRef.current = window.setTimeout(() => {
                             streamParseFrameRef.current = 0;
                             if (!isCurrentGeneration()) return;
                             const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
@@ -3747,13 +3747,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                     texts: splitStreamPreviewSegments(cleanStreamText(item.responseText, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })),
                                 }));
                             setStreamPreview({ parts });
-                        });
+                        }, 60);
                     },
                     onTextPart: async (text, senderInfo, options) => {
                         if (!isCurrentGeneration()) return;
                         // 本轮群聊内容经 onTextPart 落库后重置，供下一轮（工具轮）重新预览
                         if (streamParseFrameRef.current) {
-                            cancelAnimationFrame(streamParseFrameRef.current);
+                            clearTimeout(streamParseFrameRef.current);
                             streamParseFrameRef.current = 0;
                         }
                         streamAccumRef.current = "";
@@ -3910,18 +3910,18 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         streamAccumRef.current += delta;
                         // 预览更新合并到 rAF 下一帧：每帧最多一次全文净化+setState，避免高频增量卡顿
                         if (streamParseFrameRef.current) return;
-                        streamParseFrameRef.current = window.requestAnimationFrame(() => {
+                        streamParseFrameRef.current = window.setTimeout(() => {
                             streamParseFrameRef.current = 0;
                             if (!isCurrentGeneration()) return;
                             setStreamPreview({ texts: splitStreamPreviewSegments(cleanStreamText(streamAccumRef.current, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })) });
-                        });
+                        }, 60);
                     },
                     onTextPart: async (text, _senderInfo, options) => {
                         if (!isCurrentGeneration()) return;
                         // 本轮流式已结束且内容经 splitAndSaveAIMessages 落库：清掉预览、重置累积，
                         // 供下一轮（工具轮）重新累积预览
                         if (streamParseFrameRef.current) {
-                            cancelAnimationFrame(streamParseFrameRef.current);
+                            clearTimeout(streamParseFrameRef.current);
                             streamParseFrameRef.current = 0;
                         }
                         streamAccumRef.current = "";
