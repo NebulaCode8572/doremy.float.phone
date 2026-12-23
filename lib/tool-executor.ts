@@ -122,6 +122,8 @@ export type ToolExecutionContext = {
     characterId?: string;
     sourceEngine?: "chat" | "group_chat" | "custom_app";
     signal?: AbortSignal;
+    /** Native tool rounds persist settled results even when the parent generation is cancelled. */
+    preserveCompletedResultsOnAbort?: boolean;
     onShortcutCommandCreated?: (command: {
         id: string;
         actionName: string;
@@ -151,6 +153,8 @@ export type MediaAttachment = {
 export type ToolResult = {
     name: string;
     success: boolean;
+    /** 原生模型工具调用 ID；用于将并发执行结果准确关联回对应调用。 */
+    toolCallId?: string;
     data?: string;
     error?: string;
     actorName?: string;
@@ -163,12 +167,16 @@ export type ToolResult = {
     mediaAttachments?: MediaAttachment[];
 };
 
-import { extractBase64Blocks, storeMediaBase64, storeMediaBlob, detectMediaType, MEDIA_STORE_PROTOCOL } from "./media-cache-storage";
+import { deleteMediaRef, extractBase64Blocks, storeMediaBase64, storeMediaBlob, detectMediaType, MEDIA_STORE_PROTOCOL } from "./media-cache-storage";
 
 const MAX_RESULT_LENGTH = 2000;
 const PROXY_URL = "/api/tool-proxy";
 
 const MIN_B64_MEDIA_LENGTH = 500;
+
+async function cleanupMediaAttachments(attachments: MediaAttachment[]): Promise<void> {
+    await Promise.allSettled(attachments.map(attachment => deleteMediaRef(attachment.url)));
+}
 
 async function replaceBase64WithRefs(text: string, signal?: AbortSignal): Promise<{ text: string; attachments: MediaAttachment[] }> {
     throwIfAborted(signal);
@@ -179,21 +187,32 @@ async function replaceBase64WithRefs(text: string, signal?: AbortSignal): Promis
     let result = text;
     let offset = 0;
 
-    for (const block of blocks) {
-        throwIfAborted(signal);
-        if (block.b64.length < MIN_B64_MEDIA_LENGTH) continue;
-        try {
-            const { ref, category, mime } = await storeMediaBase64(block.b64, block.declaredMime);
+    try {
+        for (const block of blocks) {
             throwIfAborted(signal);
-            const placeholder = `${ref} (${mime})`;
-            const adjustedStart = block.start + offset;
-            result = result.slice(0, adjustedStart) + placeholder + result.slice(adjustedStart + block.fullMatch.length);
-            offset += placeholder.length - block.fullMatch.length;
-            attachments.push({ type: category, url: ref });
-        } catch { /* ignore invalid embedded media */ }
+            if (block.b64.length < MIN_B64_MEDIA_LENGTH) continue;
+            let storedRef: string | undefined;
+            try {
+                const stored = await storeMediaBase64(block.b64, block.declaredMime);
+                storedRef = stored.ref;
+                throwIfAborted(signal);
+                const placeholder = `${stored.ref} (${stored.mime})`;
+                const adjustedStart = block.start + offset;
+                result = result.slice(0, adjustedStart) + placeholder + result.slice(adjustedStart + block.fullMatch.length);
+                offset += placeholder.length - block.fullMatch.length;
+                attachments.push({ type: stored.category, url: stored.ref });
+                storedRef = undefined;
+            } catch (error) {
+                if (storedRef) await deleteMediaRef(storedRef).catch(() => undefined);
+                if (isAbortError(error)) throw error;
+                // Ignore malformed embedded media, but never swallow cancellation.
+            }
+        }
+        return { text: result, attachments };
+    } catch (error) {
+        await cleanupMediaAttachments(attachments);
+        throw error;
     }
-
-    return { text: result, attachments };
 }
 
 // ── Proxy fetch (bypasses CORS) ───────────────
@@ -318,6 +337,8 @@ export function parseToolFetches(text: string): ToolFetch[] {
 export type ToolCall = {
     name: string;
     args: Record<string, unknown>;
+    /** 原生模型工具调用 ID；普通文本动作调用不填写。 */
+    toolCallId?: string;
     actor?: string;
 };
 
@@ -465,8 +486,47 @@ export function parseToolCalls(text: string): { cleanText: string; toolCalls: To
 // ── Execute tool calls (unified entry) ────────
 
 export async function executeToolCalls(toolCalls: ToolCall[], context?: ToolExecutionContext): Promise<ToolResult[]> {
-    throwIfAborted(context?.signal);
-    return Promise.all(toolCalls.map(call => executeSingleToolCall(call, context, { depth: 0 })));
+    if (context?.signal?.aborted) {
+        if (!context.preserveCompletedResultsOnAbort) throwIfAborted(context.signal);
+        return toolCalls.map(call => ({
+            name: call.name,
+            success: false,
+            error: "本次动作在开始前已取消，未执行。",
+            ...(call.toolCallId ? { toolCallId: call.toolCallId } : {}),
+        }));
+    }
+    // allSettled 保留输入顺序，并确保某个工具抛错时，其余并发调用也先完成收尾；
+    // 否则 Promise.all 会提前 reject，未完成的副作用仍在后台运行。
+    const settled = await Promise.allSettled(
+        toolCalls.map(call => executeSingleToolCall(call, context, { depth: 0 })),
+    );
+    const wasAborted = Boolean(context?.signal?.aborted);
+    if (wasAborted && !context?.preserveCompletedResultsOnAbort) {
+        const completedAttachments = settled.flatMap(item =>
+            item.status === "fulfilled" ? (item.value.mediaAttachments || []) : [],
+        );
+        await cleanupMediaAttachments(completedAttachments);
+        throwIfAborted(context?.signal);
+    }
+    return settled.map((item, index): ToolResult => {
+        const call = toolCalls[index];
+        if (item.status === "fulfilled") {
+            // A fulfilled result is authoritative even if cancellation arrived just after
+            // the side effect completed. Keep its media refs so the caller can persist them.
+            return {
+                ...item.value,
+                ...(call.toolCallId ? { toolCallId: call.toolCallId } : {}),
+            };
+        }
+        return {
+            name: call.name,
+            success: false,
+            error: wasAborted
+                ? "动作执行期间被中断，是否已经完成无法确认。"
+                : item.reason instanceof Error ? item.reason.message : String(item.reason || "工具执行失败"),
+            ...(call.toolCallId ? { toolCallId: call.toolCallId } : {}),
+        };
+    });
 }
 
 type ToolExecutionHint = {
@@ -751,6 +811,7 @@ async function executeCompositeTool(
                     },
                 );
             }
+            mediaAttachments.push(...(result.mediaAttachments || []));
             throwIfAborted(context?.signal);
             const stored: CompositeStepResult = {
                 name: result.name,
@@ -764,7 +825,6 @@ async function executeCompositeTool(
             steps[key] = stored;
             last = stored;
             stepResults.push(stored);
-            mediaAttachments.push(...(result.mediaAttachments || []));
             if (!result.success) {
                 return {
                     name: toolDisplayName,
@@ -790,7 +850,10 @@ async function executeCompositeTool(
             mediaAttachments: mediaAttachments.length > 0 ? mediaAttachments : undefined,
         };
     } catch (err) {
-        if (isAbortError(err)) throw err;
+        if (isAbortError(err)) {
+            await cleanupMediaAttachments(mediaAttachments);
+            throw err;
+        }
         return {
             name: toolDisplayName,
             success: false,
@@ -3887,6 +3950,8 @@ function renderRestHeaders(
 }
 
 async function executeRestTool(tool: RestToolConfig, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
+    let binaryAttachments: MediaAttachment[] | undefined;
+    let pendingAttachments: MediaAttachment[] = [];
     try {
         throwIfAborted(signal);
         const typedFixed: Record<string, unknown> = {};
@@ -3922,7 +3987,6 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
 
         let resStatus: number;
         let resText: string;
-        let binaryAttachments: MediaAttachment[] | undefined;
 
         if (tool.directFetch ?? true) {
             const controller = new AbortController();
@@ -3960,8 +4024,8 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
                             resText = extracted.summary;
                         } else {
                             const ref = await storeMediaBlob(blob, sniffed.mime, "file");
-                            throwIfAborted(signal);
                             binaryAttachments = [{ type: "file", url: ref, title: "archive.zip" }];
+                            throwIfAborted(signal);
                             resText = "[file: archive.zip]";
                         }
                     } else {
@@ -3969,8 +4033,8 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
                         const category = sniffed.category;
                         const ext = mime.split("/").pop() || "bin";
                         const ref = await storeMediaBlob(blob, mime, category);
-                        throwIfAborted(signal);
                         binaryAttachments = [{ type: category, url: ref, title: `file.${ext}` }];
+                        throwIfAborted(signal);
                         resText = `[${category}: file.${ext}]`;
                     }
                 } else {
@@ -4002,8 +4066,8 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
                                 resText = extracted.summary;
                             } else {
                                 const ref = await storeMediaBlob(blob, sniffed.mime, "file");
-                                throwIfAborted(signal);
                                 binaryAttachments = [{ type: "file", url: ref, title: "archive.zip" }];
+                                throwIfAborted(signal);
                                 resText = "[file: archive.zip]";
                             }
                         } else {
@@ -4011,8 +4075,8 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
                             const category = sniffed.category;
                             const ext = mime.split("/").pop() || "bin";
                             const ref = await storeMediaBlob(blob, mime, category);
-                            throwIfAborted(signal);
                             binaryAttachments = [{ type: category, url: ref, title: `file.${ext}` }];
+                            throwIfAborted(signal);
                             resText = `[${category}: file.${ext}]`;
                         }
                     } else {
@@ -4041,10 +4105,12 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
         }
 
         const { text: processed, attachments } = await replaceBase64WithRefs(resText, signal);
+        pendingAttachments = attachments;
         throwIfAborted(signal);
         const result: ToolResult = { name: tool.name, success: true, data: truncate(processed) };
         if (attachments.length > 0) {
             result.mediaAttachments = attachments;
+            pendingAttachments = [];
             const labels = attachments.map(a => ({ audio: "音频", image: "图片", video: "视频", file: "文件" })[a.type] || "文件");
             const unique = [...new Set(labels)];
             result.data = attachments.length === 1
@@ -4053,7 +4119,11 @@ async function executeRestTool(tool: RestToolConfig, args: Record<string, unknow
         }
         return result;
     } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") {
+        if (isAbortError(err)) {
+            await cleanupMediaAttachments([
+                ...(binaryAttachments || []),
+                ...pendingAttachments,
+            ]);
             if (signal?.aborted) throw err;
             return { name: tool.name, success: false, error: "REST 工具请求超时（120秒）" };
         }
@@ -4815,23 +4885,44 @@ async function extractMcpToolResult(toolName: string, result: unknown, signal?: 
     const textParts: string[] = [];
     const mcpAttachments: MediaAttachment[] = [];
 
-    if (Array.isArray(r?.content)) {
-        for (const c of r.content) {
-            throwIfAborted(signal);
-            if (c.type === "text" && c.text) {
-                textParts.push(c.text);
-            } else if ((c.type === "image" || c.type === "resource") && c.data) {
-                try {
-                    const { ref, category } = await storeMediaBase64(c.data, c.mimeType);
-                    throwIfAborted(signal);
-                    mcpAttachments.push({ type: category, url: ref });
-                } catch { /* skip */ }
+    try {
+        if (Array.isArray(r?.content)) {
+            for (const c of r.content) {
+                throwIfAborted(signal);
+                if (c.type === "text" && c.text) {
+                    textParts.push(c.text);
+                } else if ((c.type === "image" || c.type === "resource") && c.data) {
+                    let storedRef: string | undefined;
+                    try {
+                        const stored = await storeMediaBase64(c.data, c.mimeType);
+                        storedRef = stored.ref;
+                        throwIfAborted(signal);
+                        mcpAttachments.push({ type: stored.category, url: stored.ref });
+                        storedRef = undefined;
+                    } catch (error) {
+                        if (storedRef) await deleteMediaRef(storedRef).catch(() => undefined);
+                        if (isAbortError(error)) throw error;
+                        // Ignore invalid embedded media, but do not swallow cancellation.
+                    }
+                }
             }
         }
+    } catch (error) {
+        await cleanupMediaAttachments(mcpAttachments);
+        throw error;
     }
 
     const data = textParts.length > 0 ? textParts.join("\n") : JSON.stringify(result);
-    const { text: processed, attachments: b64Attachments } = await replaceBase64WithRefs(data, signal);
+    let processed: string;
+    let b64Attachments: MediaAttachment[];
+    try {
+        const converted = await replaceBase64WithRefs(data, signal);
+        processed = converted.text;
+        b64Attachments = converted.attachments;
+    } catch (error) {
+        await cleanupMediaAttachments(mcpAttachments);
+        throw error;
+    }
     const allAttachments = [...mcpAttachments, ...b64Attachments];
 
     const toolResult: ToolResult = { name: toolName, success: true, data: truncate(processed) };

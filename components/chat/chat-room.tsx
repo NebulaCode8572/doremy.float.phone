@@ -1158,17 +1158,77 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [offlineVisibleCount, setOfflineVisibleCount] = useState(OFFLINE_INITIAL_LOAD);
     const [pendingOfflineUserText, setPendingOfflineUserText] = useState("");
     const [isOfflineGenerating, setIsOfflineGenerating] = useState(false);
-    // 流式生成预览：线上（单聊/群聊）与线下各一份，生成中实时刷新，结束后清空
+    // 流式生成预览：线上（单聊/群聊）与线下各一份，生成中合并刷新，正式消息落库后交接
     const [streamPreview, setStreamPreview] = useState<null | {
-        /** 单聊：按空行定型的分段气泡列表，最后一段在打字 */
+        /** 单聊：按空行定型的分段气泡列表 */
         texts?: string[];
         parts?: { characterId: string; characterName: string; texts: string[] }[];
     }>(null);
     const [offlineStreamPreview, setOfflineStreamPreview] = useState<null | { content: string; summary: string }>(null);
-    const streamAccumRef = useRef("");
+    const streamAccumRef = useRef(""); // 模型返回的完整正文增量；不做人工逐字播放
+    const streamPreviewTimerRef = useRef<number | null>(null);
+    const streamPreviewDirtyRef = useRef(false);
+    const streamBaselineIdsRef = useRef<Set<string> | null>(null);
+    const streamPreviewShownRef = useRef(false);
     const offlineStreamAccumRef = useRef("");
-    // 群聊/单聊流式预览解析的 rAF 合并帧（限频：一帧最多解析一次全文）
-    const streamParseFrameRef = useRef(0);
+
+    // 预览只节流界面刷新，不改变模型真实生成速度；每次始终按累计全文重算。
+    const resetStreamPreview = () => {
+        if (streamPreviewTimerRef.current !== null) {
+            window.clearTimeout(streamPreviewTimerRef.current);
+            streamPreviewTimerRef.current = null;
+        }
+        streamAccumRef.current = "";
+        streamPreviewDirtyRef.current = false;
+        streamBaselineIdsRef.current = null;
+        streamPreviewShownRef.current = false;
+    };
+    const publishStreamPreview = () => {
+        streamPreviewDirtyRef.current = false;
+        const raw = streamAccumRef.current;
+        if (!raw.trim()) {
+            setStreamPreview(null);
+            return;
+        }
+        if (session.isGroup) {
+            const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
+            const rawParts = parseGroupChatResponse(raw, nameToId);
+            const parts = rawParts
+                .filter(item => item.responseText.trim())
+                .map(item => ({
+                    characterId: item.characterId,
+                    characterName: item.characterName,
+                    texts: splitStreamPreviewSegments(cleanStreamText(item.responseText, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })),
+                }))
+                .filter(item => item.texts.length > 0);
+            if (parts.length) streamPreviewShownRef.current = true;
+            setStreamPreview(parts.length ? { parts } : null);
+        } else {
+            const texts = splitStreamPreviewSegments(cleanStreamText(raw, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts }));
+            if (texts.length) streamPreviewShownRef.current = true;
+            setStreamPreview(texts.length ? { texts } : null);
+        }
+    };
+    const queueStreamDelta = (delta: string) => {
+        if (!delta) return;
+        if (streamBaselineIdsRef.current === null) {
+            streamBaselineIdsRef.current = new Set(messages.map(message => message.id));
+        }
+        streamAccumRef.current += delta;
+        streamPreviewDirtyRef.current = true;
+        if (streamPreviewTimerRef.current !== null) return;
+        streamPreviewTimerRef.current = window.setTimeout(() => {
+            streamPreviewTimerRef.current = null;
+            if (streamPreviewDirtyRef.current) publishStreamPreview();
+        }, 60);
+    };
+    const flushStreamPreview = () => {
+        if (streamPreviewTimerRef.current !== null) {
+            window.clearTimeout(streamPreviewTimerRef.current);
+            streamPreviewTimerRef.current = null;
+        }
+        if (streamPreviewDirtyRef.current) publishStreamPreview();
+    };
     // 线下模式流式预览解析的 rAF 合并帧（独立于线上，避免互相干扰）
     const offlineStreamFrameRef = useRef(0);
     const [activeOfflineTarget, setActiveOfflineTarget] = useState<OfflineActionTarget | null>(null);
@@ -1418,6 +1478,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const scrollRef = useRef<HTMLDivElement>(null);
     const mountedRef = useRef(true);
     const isGeneratingRef = useRef(false);
+    const pendingNativeToolResultMessageIdsRef = useRef<Map<string, string>>(new Map());
     const visibleMessagesRef = useRef<ChatMessage[]>([]);
     const messagePageCursorRef = useRef<ChatMessagePageCursor | null>(null);
     const hasMoreRef = useRef(false);
@@ -2177,10 +2238,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // 卸载时清理挂起的流式预览 rAF 帧，防止切会话后回调残留触发 setState
     useEffect(() => {
         return () => {
-            if (streamParseFrameRef.current) cancelAnimationFrame(streamParseFrameRef.current);
+            if (streamPreviewTimerRef.current !== null) window.clearTimeout(streamPreviewTimerRef.current);
             if (offlineStreamFrameRef.current) cancelAnimationFrame(offlineStreamFrameRef.current);
             if (streamFollowRef.current) cancelAnimationFrame(streamFollowRef.current);
-            streamParseFrameRef.current = 0;
+            streamPreviewTimerRef.current = null;
             offlineStreamFrameRef.current = 0;
             streamFollowRef.current = 0;
         };
@@ -2504,7 +2565,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         roundReasoning?: string,
         // 流式生成已让用户看着内容长出来了：落库改为立即放出，跳过 800ms 模拟打字节奏，
         // 否则预览流完一遍后消息又逐条「重播」一遍，观感像两次流式
-        revealOptions?: { instantReveal?: boolean },
+        revealOptions?: { instantReveal?: boolean; responseBatchId?: string },
     ) => {
         throwIfGenerationStopped(guard);
         const responseRoundId = createResponseRoundId();
@@ -2531,7 +2592,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             // 被踢出或禁言中的角色本轮不再发声
             if (!(session.participantIds || []).includes(r.characterId)) continue;
             if (isGroupMuted(session, r.characterId)) continue;
-            const responseBatchId = createResponseBatchId();
+            const responseBatchId = revealOptions?.responseBatchId || createResponseBatchId();
             const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(r.responseText, await getCurrentStateForCharacter(r.characterId));
             const parts = stripInvalidStickerParts(rawParts, r.characterId);
             let attachedState = false;
@@ -2787,17 +2848,17 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         cancelBailoutKey(`reply:${session.id}`);
         if (cancelledRun?.pendingNativeToolCalls.length) {
             for (const call of cancelledRun.pendingNativeToolCalls) {
-                pushChatMessage({
+                const content = "动作执行已中断，正在确认是否完成。";
+                const msg = pushChatMessage({
                     sessionId: session.id,
                     role: "tool",
-                    content: "本次动作已被用户取消。",
+                    content,
                     mediaType: "tool_result",
-                    nativeToolResult: {
-                        toolCallId: call.id,
-                        name: call.name,
-                        content: "本次动作已被用户取消。",
-                    },
+                    nativeToolResult: { toolCallId: call.id, name: call.name, content },
                 });
+                // Keep the receipt in its original transcript position. The executor
+                // replaces this provisional status when the actual result settles.
+                pendingNativeToolResultMessageIdsRef.current.set(`${cancelledRun.runId}:${call.id}`, msg.id);
             }
         }
         isGeneratingRef.current = false;
@@ -3384,31 +3445,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         onReasoning: (t) => { roundReasoning = t; },
                         onStreamDelta: (delta) => {
                             if (!isCurrentGeneration()) return;
-                            streamAccumRef.current += delta;
-                            // 群聊全文解析较重：合并到 rAF 下一帧执行，避免一帧多段增量重复解析
-                            if (streamParseFrameRef.current) return;
-                            streamParseFrameRef.current = window.requestAnimationFrame(() => {
-                                streamParseFrameRef.current = 0;
-                                if (!isCurrentGeneration()) return;
-                                const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
-                                const rawParts = parseGroupChatResponse(streamAccumRef.current, nameToId);
-                                const parts = rawParts
-                                    .filter(item => item.responseText.trim())
-                                    .map(item => ({
-                                        characterId: item.characterId,
-                                        characterName: item.characterName,
-                                        texts: splitStreamPreviewSegments(cleanStreamText(item.responseText, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })),
-                                    }));
-                                setStreamPreview({ parts });
-                            });
+                            queueStreamDelta(delta);
                         },
-                        onTextPart: () => {
-                            if (streamParseFrameRef.current) {
-                                cancelAnimationFrame(streamParseFrameRef.current);
-                                streamParseFrameRef.current = 0;
-                            }
-                            streamAccumRef.current = "";
-                            setStreamPreview(null);
+                        onTextPart: async () => {
+                            // SSE 正文已完整到达：立即刷新最后一帧，但保留预览直到正式消息落库。
+                            flushStreamPreview();
                         },
                     },
                     {
@@ -3417,7 +3458,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     },
                 );
                 if (!isCurrentGeneration()) return;
-                await processGroupParts(results, setMessages, generationGuard, roundReasoning, { instantReveal: isSessionStreamingEnabled(session, true) });
+                await processGroupParts(results, setMessages, generationGuard, roundReasoning, { instantReveal: streamPreviewShownRef.current });
+                resetStreamPreview();
+                setStreamPreview(null);
             } else {
                 let capturedReasoning: string | undefined;
                 const cr = await generateChatCompletion(
@@ -3431,27 +3474,18 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         onReasoning: (t) => { capturedReasoning = t; },
                         onStreamDelta: (delta) => {
                             if (!isCurrentGeneration()) return;
-                            streamAccumRef.current += delta;
-                            // 预览更新合并到 rAF 下一帧：每帧最多一次全文净化+setState，避免高频增量卡顿
-                            if (streamParseFrameRef.current) return;
-                            streamParseFrameRef.current = window.requestAnimationFrame(() => {
-                                streamParseFrameRef.current = 0;
-                                if (!isCurrentGeneration()) return;
-                                setStreamPreview({ texts: splitStreamPreviewSegments(cleanStreamText(streamAccumRef.current, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })) });
-                            });
+                            queueStreamDelta(delta);
                         },
-                        onTextPart: () => {
-                            if (streamParseFrameRef.current) {
-                                cancelAnimationFrame(streamParseFrameRef.current);
-                                streamParseFrameRef.current = 0;
-                            }
-                            streamAccumRef.current = "";
-                            setStreamPreview(null);
+                        onTextPart: async () => {
+                            // SSE 正文已完整到达：刷新最后一帧，正式消息保存后再交接。
+                            flushStreamPreview();
                         },
                     },
                 );
                 if (!isCurrentGeneration()) return;
-                const result = await splitAndSaveAIMessages(flattenCompletionResult(cr), { ...generationGuard, reasoningText: capturedReasoning, instantReveal: isSessionStreamingEnabled(session, true) });
+                const result = await splitAndSaveAIMessages(flattenCompletionResult(cr), { ...generationGuard, reasoningText: capturedReasoning, instantReveal: streamPreviewShownRef.current });
+                resetStreamPreview();
+                setStreamPreview(null);
                 if (!isCurrentGeneration()) return;
                 scheduleFollowUp(session.id, 0, result.stateValues);
                 handleCallTrigger(result.triggerCall);
@@ -3466,6 +3500,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             });
             setMessages(prev => [...prev, errorMsg]);
         } finally {
+            // 旧请求可能在新请求接手后才结束，不能清掉新一轮正在播放的队列。
+            if (isCurrentGeneration()) {
+                resetStreamPreview();
+                setStreamPreview(null);
+            }
             if (finishGenerationRun(session.id, generationRunId)) {
                 isGeneratingRef.current = false;
                 setIsGenerating(false);
@@ -3719,7 +3758,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setIsGenerating(true);
         setPendingGenerate(false);
         setGenerationLock(session.id);
-        streamAccumRef.current = "";
+        resetStreamPreview();
         setStreamPreview(null);
         try {
             const latestMessages = await loadChatMessagesAsync(session.id);
@@ -3731,36 +3770,22 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     onReasoning: (t) => { pendingGroupReasoning = t; },
                     onStreamDelta: (delta) => {
                         if (!isCurrentGeneration()) return;
-                        streamAccumRef.current += delta;
-                        // 群聊全文解析较重：合并到 rAF 下一帧执行，避免一帧多段增量重复解析
-                        if (streamParseFrameRef.current) return;
-                        streamParseFrameRef.current = window.requestAnimationFrame(() => {
-                            streamParseFrameRef.current = 0;
-                            if (!isCurrentGeneration()) return;
-                            const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
-                            const rawParts = parseGroupChatResponse(streamAccumRef.current, nameToId);
-                            const parts = rawParts
-                                .filter(item => item.responseText.trim())
-                                .map(item => ({
-                                    characterId: item.characterId,
-                                    characterName: item.characterName,
-                                    texts: splitStreamPreviewSegments(cleanStreamText(item.responseText, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })),
-                                }));
-                            setStreamPreview({ parts });
-                        });
+                        queueStreamDelta(delta);
                     },
                     onTextPart: async (text, senderInfo, options) => {
                         if (!isCurrentGeneration()) return;
-                        // 本轮群聊内容经 onTextPart 落库后重置，供下一轮（工具轮）重新预览
-                        if (streamParseFrameRef.current) {
-                            cancelAnimationFrame(streamParseFrameRef.current);
-                            streamParseFrameRef.current = 0;
+                        flushStreamPreview();
+                        if (!text.trim() || !senderInfo) {
+                            resetStreamPreview();
+                            setStreamPreview(null);
+                            return;
                         }
-                        streamAccumRef.current = "";
-                        setStreamPreview(null);
-                        if (!text.trim() || !senderInfo) return;
                         const cleanedEditableText = cleanEditableAssistantText(text);
-                        if (!cleanedEditableText) return;
+                        if (!cleanedEditableText) {
+                            resetStreamPreview();
+                            setStreamPreview(null);
+                            return;
+                        }
                         const roundReasoning = pendingGroupReasoning;
                         pendingGroupReasoning = undefined;
                         const responseBatchId = options?.responseBatchId || createResponseBatchId();
@@ -3823,6 +3848,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             });
                             setMessages(prev => [...prev, msg]);
                         }
+                        // 正式群聊消息已提交到状态后再撤掉预览，避免预览与正式气泡之间闪空。
+                        resetStreamPreview();
+                        setStreamPreview(null);
                     },
                     onToolNotice: (notice) => {
                         if (!isCurrentGeneration()) return;
@@ -3843,16 +3871,20 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         persistHiddenAssistantToolCall(content, options);
                     },
                     onToolExecution: (results, _historyContent, options) => {
-                        if (!isCurrentGeneration()) return;
-                        handleToolExecution(results, generationGuard, options?.toolExecutionId);
+                        // Settled native tool media must still be persisted after Stop.
+                        handleToolExecution(results, undefined, options?.toolExecutionId);
                     },
                     onNativeToolAssistantTurn: async ({ content, rawContent, reasoning, openRouterReasoningDetails, toolCalls }) => {
                         if (!isCurrentGeneration()) return;
                         const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
                         const visibleResults = parseGroupChatResponse(content, nameToId)
                             .filter(item => item.responseText.trim());
+                        const responseBatchId = createResponseBatchId();
                         if (visibleResults.length > 0) {
-                            await processGroupParts(visibleResults, setMessages, generationGuard, reasoning, { instantReveal: isSessionStreamingEnabled(session, true) });
+                            await processGroupParts(visibleResults, setMessages, generationGuard, reasoning, {
+                                instantReveal: streamPreviewShownRef.current,
+                                responseBatchId,
+                            });
                         }
 
                         throwIfGenerationStopped(generationGuard);
@@ -3864,6 +3896,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             sessionId: session.id,
                             role: "assistant",
                             content: "",
+                            responseBatchId,
                             rawResponseText: rawContent,
                             nativeToolCalls: toolCalls,
                             nativeToolReasoning: reasoning,
@@ -3874,15 +3907,23 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         trackNativeToolCalls(session.id, generationRunId, toolCalls.map(call => ({ id: call.id, name: call.name })));
                     },
                     onNativeToolResult: ({ toolCallId, name, content, toolExecutionId }) => {
-                        if (!isCurrentGeneration()) return;
-                        pushChatMessage({
-                            sessionId: session.id,
-                            role: "tool",
+                        // This callback is the durable receipt for a settled native call;
+                        // it must run even if the generation was stopped meanwhile.
+                        const patch = {
                             content,
-                            mediaType: "tool_result",
+                            mediaType: "tool_result" as const,
                             toolExecutionId,
                             nativeToolResult: { toolCallId, name, content },
-                        });
+                        };
+                        const pendingKey = `${generationRunId}:${toolCallId}`;
+                        const pendingId = pendingNativeToolResultMessageIdsRef.current.get(pendingKey);
+                        if (pendingId) {
+                            updateChatMessage(pendingId, patch);
+                            setMessages(prev => prev.map(msg => msg.id === pendingId ? { ...msg, ...patch } : msg));
+                            pendingNativeToolResultMessageIdsRef.current.delete(pendingKey);
+                        } else {
+                            pushChatMessage({ sessionId: session.id, role: "tool", ...patch });
+                        }
                         resolveNativeToolCall(session.id, generationRunId, toolCallId);
                     },
                 }, {
@@ -3894,7 +3935,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     await Promise.allSettled(streamedImageReplacementTasks);
                     throwIfGenerationStopped(generationGuard);
                 }
-                await processGroupParts(results, setMessages, generationGuard, pendingGroupReasoning, { instantReveal: isSessionStreamingEnabled(session, true) });
+                await processGroupParts(results, setMessages, generationGuard, pendingGroupReasoning, { instantReveal: streamPreviewShownRef.current });
             } else {
                 let lastSendResult: Awaited<ReturnType<typeof splitAndSaveAIMessages>> | undefined;
                 // 每轮 LLM 调用的思维链，onReasoning 先于该轮 onTextPart 触发
@@ -3907,30 +3948,19 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     onReasoning: (t) => { pendingReasoning = t; },
                     onStreamDelta: (delta) => {
                         if (!isCurrentGeneration()) return;
-                        streamAccumRef.current += delta;
-                        // 预览更新合并到 rAF 下一帧：每帧最多一次全文净化+setState，避免高频增量卡顿
-                        if (streamParseFrameRef.current) return;
-                        streamParseFrameRef.current = window.requestAnimationFrame(() => {
-                            streamParseFrameRef.current = 0;
-                            if (!isCurrentGeneration()) return;
-                            setStreamPreview({ texts: splitStreamPreviewSegments(cleanStreamText(streamAccumRef.current, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })) });
-                        });
+                        queueStreamDelta(delta);
                     },
                     onTextPart: async (text, _senderInfo, options) => {
                         if (!isCurrentGeneration()) return;
-                        // 本轮流式已结束且内容经 splitAndSaveAIMessages 落库：清掉预览、重置累积，
-                        // 供下一轮（工具轮）重新累积预览
-                        if (streamParseFrameRef.current) {
-                            cancelAnimationFrame(streamParseFrameRef.current);
-                            streamParseFrameRef.current = 0;
-                        }
-                        streamAccumRef.current = "";
-                        setStreamPreview(null);
+                        flushStreamPreview();
                         if (text.trim()) {
                             const reasoningText = pendingReasoning;
                             pendingReasoning = undefined;
-                            lastSendResult = await splitAndSaveAIMessages(text, { ...options, ...generationGuard, reasoningText, instantReveal: isSessionStreamingEnabled(session, true) });
+                            lastSendResult = await splitAndSaveAIMessages(text, { ...options, ...generationGuard, reasoningText, instantReveal: streamPreviewShownRef.current });
                         }
+                        // 正式消息已落库后再撤掉预览，避免交接时出现空档。
+                        resetStreamPreview();
+                        setStreamPreview(null);
                     },
                     onToolNotice: (notice) => {
                         if (!isCurrentGeneration()) return;
@@ -3952,14 +3982,21 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         // isn't dropped and blank-line-separated text becomes separate
                         // bubbles. The native tool-call metadata then rides on a separate
                         // empty carrier message — mirroring the group-chat path above.
+                        const responseBatchId = createResponseBatchId();
                         if (content.trim()) {
-                            await splitAndSaveAIMessages(content, { ...generationGuard, reasoningText: reasoning, instantReveal: isSessionStreamingEnabled(session, true) });
+                            await splitAndSaveAIMessages(content, {
+                                ...generationGuard,
+                                responseBatchId,
+                                reasoningText: reasoning,
+                                instantReveal: streamPreviewShownRef.current,
+                            });
                         }
                         if (!isCurrentGeneration()) return;
                         const carrier = pushChatMessage({
                             sessionId: session.id,
                             role: "assistant",
                             content: "",
+                            responseBatchId,
                             rawResponseText: rawContent,
                             nativeToolCalls: toolCalls,
                             nativeToolReasoning: reasoning,
@@ -3969,21 +4006,28 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         trackNativeToolCalls(session.id, generationRunId, toolCalls.map(call => ({ id: call.id, name: call.name })));
                     },
                     onNativeToolResult: ({ toolCallId, name, content, toolExecutionId }) => {
-                        if (!isCurrentGeneration()) return;
-                        const msg = pushChatMessage({
-                            sessionId: session.id,
-                            role: "tool",
+                        // Persist the actual settled result even after the user stops generation.
+                        const patch = {
                             content,
-                            mediaType: "tool_result",
+                            mediaType: "tool_result" as const,
                             toolExecutionId,
                             nativeToolResult: { toolCallId, name, content },
-                        });
-                        setMessages(prev => [...prev, msg]);
+                        };
+                        const pendingKey = `${generationRunId}:${toolCallId}`;
+                        const pendingId = pendingNativeToolResultMessageIdsRef.current.get(pendingKey);
+                        if (pendingId) {
+                            updateChatMessage(pendingId, patch);
+                            setMessages(prev => prev.map(msg => msg.id === pendingId ? { ...msg, ...patch } : msg));
+                            pendingNativeToolResultMessageIdsRef.current.delete(pendingKey);
+                        } else {
+                            const msg = pushChatMessage({ sessionId: session.id, role: "tool", ...patch });
+                            setMessages(prev => [...prev, msg]);
+                        }
                         resolveNativeToolCall(session.id, generationRunId, toolCallId);
                     },
                     onToolExecution: (results, _historyContent, options) => {
-                        if (!isCurrentGeneration()) return;
-                        handleToolExecution(results, generationGuard, options?.toolExecutionId);
+                        // Preserve completed media attachments from native tools after Stop.
+                        handleToolExecution(results, undefined, options?.toolExecutionId);
                     },
                 });
                 if (!isCurrentGeneration()) return;
@@ -4010,6 +4054,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             });
             setMessages(prev => [...prev, errorMsg]);
         } finally {
+            // 旧请求可能在新请求接手后才结束，不能清掉新一轮正在播放的队列。
+            if (isCurrentGeneration()) {
+                resetStreamPreview();
+                setStreamPreview(null);
+            }
             if (finishGenerationRun(session.id, generationRunId)) {
                 isGeneratingRef.current = false;
                 setIsGenerating(false);
@@ -5342,15 +5391,41 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
     // ── Voice call message grouping ──────────────────
     // Deduplicate messages (staggered timeouts + concurrent reloads can cause duplicates)
+    const streamHandoverIds = useMemo(() => {
+        const baseline = streamBaselineIdsRef.current;
+        if (!streamPreview || !baseline) return new Set<string>();
+        const previewTexts = session.isGroup
+            ? (streamPreview.parts || []).flatMap(part => part.texts)
+            : (streamPreview.texts || []);
+        if (previewTexts.length === 0) return new Set<string>();
+        const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
+        const ids = new Set<string>();
+        let previewIndex = 0;
+        for (const message of messages) {
+            if (baseline.has(message.id) || message.role !== "assistant" || message.mediaType) continue;
+            const content = normalize(cleanStreamText(message.content || "", {
+                stripXmlTags: streamPreviewTagConfig.online,
+                stripLiterals: streamPreviewTagConfig.stripTexts,
+            }));
+            if (!content || previewIndex >= previewTexts.length) continue;
+            if (content === normalize(previewTexts[previewIndex])) {
+                ids.add(message.id);
+                previewIndex += 1;
+            }
+        }
+        return ids;
+    }, [messages, streamPreview, session.isGroup]);
+
     const dedupedMessages = useMemo(() => {
         const seen = new Set<string>();
         return displayMessages.filter(m => {
+            if (streamHandoverIds.has(m.id)) return false;
             if (isReadingDiscussMessage(m)) return false;
             if (seen.has(m.id)) return false;
             seen.add(m.id);
             return true;
         });
-    }, [displayMessages]);
+    }, [displayMessages, streamHandoverIds]);
 
     const projectedMessages = useMemo<RenderChatMessage[]>(() => {
         const batches = new Map<string, ChatMessage[]>();
@@ -6666,7 +6741,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                 <span className="chat-group-sender-name">{part.characterName}</span>
                                                 <div className="chat-bubble-role-assistant chat-stream-bubble break-words rounded-md px-3 py-2">
                                                     {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿 */}
-                                                    <div className="chat-stream-text whitespace-pre-wrap break-words">{segText}</div>
+                                                    <div className="whitespace-pre-wrap break-words">{segText}</div>
                                                     {isTyping && <span className="chat-stream-cursor" aria-hidden="true" />}
                                                 </div>
                                             </div>
@@ -6687,7 +6762,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                         <div className="chat-msg-content-wrap flex flex-col min-w-0 max-w-[70%]">
                                             <div className="chat-bubble-role-assistant chat-stream-bubble break-words rounded-md px-3 py-2">
                                                 {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿 */}
-                                                <div className="chat-stream-text whitespace-pre-wrap break-words">{segText}</div>
+                                                <div className="whitespace-pre-wrap break-words">{segText}</div>
                                                 {isTyping && <span className="chat-stream-cursor" aria-hidden="true" />}
                                             </div>
                                         </div>

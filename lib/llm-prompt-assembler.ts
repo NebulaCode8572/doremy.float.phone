@@ -508,6 +508,14 @@ function pushChronologicalShortTermBlocks(params: {
         .map(msg => msg.nativeToolResult?.toolCallId)
         .filter((id): id is string => Boolean(id)));
     const includedToolCallIds = new Set<string>();
+    // Only suppress the visible bubble's copy when native tool history will
+    // actually serialize the hidden carrier into the provider request.
+    const nativeToolBatchIds = params.nativeToolHistory
+        ? new Set(history
+            .filter(msg => (msg.nativeToolCalls?.length ?? 0) > 0)
+            .map(msg => msg.responseBatchId)
+            .filter((id): id is string => Boolean(id)))
+        : new Set<string>();
 
     items.forEach((item, idx) => {
         const depth = totalItems - idx;
@@ -578,6 +586,10 @@ function pushChronologicalShortTermBlocks(params: {
             marker: `History [${item.historyIndex}]`,
             fromHistory: true,
             imageUrl,
+            // Preserve provider reasoning on the original assistant history turn.
+            reasoning: msg.role === "assistant"
+                ? (msg.nativeToolReasoning ?? (msg.responseBatchId && nativeToolBatchIds.has(msg.responseBatchId) ? undefined : msg.reasoningText))
+                : undefined,
         });
 
         if (msg.isRetracted) {
@@ -981,6 +993,13 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
             .map(msg => msg.nativeToolResult?.toolCallId)
             .filter((id): id is string => Boolean(id)));
         const includedToolCallIds = new Set<string>();
+        // Only suppress the visible bubble's copy when native tool history is serialized.
+        const nativeToolBatchIds = input.nativeToolHistory
+            ? new Set(history
+                .filter(msg => (msg.nativeToolCalls?.length ?? 0) > 0)
+                .map(msg => msg.responseBatchId)
+                .filter((id): id is string => Boolean(id)))
+            : new Set<string>();
 
         let prevTs = "";
         let prevRole = "";
@@ -1045,6 +1064,9 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                 marker: `History [${distFromBottom}]`,
                 fromHistory: true,
                 imageUrl,
+                reasoning: msg.role === "assistant"
+                    ? (msg.nativeToolReasoning ?? (msg.responseBatchId && nativeToolBatchIds.has(msg.responseBatchId) ? undefined : msg.reasoningText))
+                    : undefined,
             });
 
             // Retracted: keep the original message above, then append a system notice
@@ -1084,11 +1106,15 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                finalPayload[finalPayload.length - 1].role === b.role &&
                finalPayload[finalPayload.length - 1]._debugMeta?._fromHistory === true &&
                !carriesNativeToolData &&
+               !b.reasoning &&
+               !finalPayload[finalPayload.length - 1].reasoning &&
                !finalPayload[finalPayload.length - 1].toolCalls?.length &&
                finalPayload[finalPayload.length - 1].role !== "tool")
             : (finalPayload.length > 0 &&
                finalPayload[finalPayload.length - 1].role === b.role &&
                !carriesNativeToolData &&
+               !b.reasoning &&
+               !finalPayload[finalPayload.length - 1].reasoning &&
                !finalPayload[finalPayload.length - 1].toolCalls?.length &&
                finalPayload[finalPayload.length - 1].role !== "tool");
 
@@ -1145,6 +1171,8 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
         const prev = finalPayload[i - 1];
         const canMerge = cur.role === prev.role
             && cur.role !== "tool"
+            && !cur.reasoning
+            && !prev.reasoning
             && !cur.toolCalls?.length
             && !prev.toolCalls?.length
             && typeof cur.content === "string"
@@ -1695,6 +1723,14 @@ function pushGroupChronologicalShortTermBlocks(params: {
         .map(msg => msg.nativeToolResult?.toolCallId)
         .filter((id): id is string => Boolean(id)));
     const includedToolCallIds = new Set<string>();
+    // Only suppress the visible bubble's copy when native tool history will
+    // actually serialize the hidden carrier into the provider request.
+    const nativeToolBatchIds = nativeToolHistory
+        ? new Set(history
+            .filter(msg => (msg.nativeToolCalls?.length ?? 0) > 0)
+            .map(msg => msg.responseBatchId)
+            .filter((id): id is string => Boolean(id)))
+        : new Set<string>();
     let prevTs = "";
     let prevRole = "";
     let prevWasHistory = false;
@@ -1760,6 +1796,10 @@ function pushGroupChronologicalShortTermBlocks(params: {
             marker: `History [${item.historyIndex}]`,
             fromHistory: true,
             imageUrl,
+            // Preserve provider reasoning on the original assistant history turn.
+            reasoning: msg.role === "assistant"
+                ? (msg.nativeToolReasoning ?? (msg.responseBatchId && nativeToolBatchIds.has(msg.responseBatchId) ? undefined : msg.reasoningText))
+                : undefined,
         });
     });
 
@@ -2195,6 +2235,13 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
             .map(msg => msg.nativeToolResult?.toolCallId)
             .filter((id): id is string => Boolean(id)));
         const includedToolCallIds = new Set<string>();
+        const nativeToolBatchIds = input.nativeToolHistory
+            ? new Set(history
+                .filter(msg => (msg.nativeToolCalls?.length ?? 0) > 0)
+                .map(msg => msg.responseBatchId)
+                .filter((id): id is string => Boolean(id)))
+            : new Set<string>();
+
         let prevTs = "";
         let prevRole = "";
         history.forEach((msg, idx) => {
@@ -2241,6 +2288,9 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
                 marker: `History [${distFromBottom}]`,
                 fromHistory: true,
                 imageUrl,
+                reasoning: msg.role === "assistant"
+                    ? (msg.nativeToolReasoning ?? (msg.responseBatchId && nativeToolBatchIds.has(msg.responseBatchId) ? undefined : msg.reasoningText))
+                    : undefined,
             });
         });
     }
@@ -2318,6 +2368,8 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
         const prev = finalPayload[i - 1];
         const canMerge = cur.role === prev.role
             && cur.role !== "tool"
+            && !cur.reasoning
+            && !prev.reasoning
             && !cur.toolCalls?.length
             && !prev.toolCalls?.length
             && typeof cur.content === "string"

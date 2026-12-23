@@ -519,6 +519,7 @@ function nativeGroupToolCallToTextCall(call: LlmToolCall, bundle: NativeChatTool
     return {
         name: bundle.nameMap.get(call.name) || call.name,
         args,
+        toolCallId: call.id,
         actor: actorName,
     };
 }
@@ -589,6 +590,8 @@ async function runNativeGroupToolLoop(params: {
     let finalRawOutput = "";
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+        // A settled cancelled tool batch must never fall through into another model request.
+        throwIfAborted(signal);
         let result: Awaited<ReturnType<typeof sendLLMToolRequest>>;
         try {
             if (isSessionStreamingEnabled(session, true)) {
@@ -649,6 +652,8 @@ async function runNativeGroupToolLoop(params: {
             openRouterReasoningDetails: onlineThinkingEnabled ? undefined : result.openRouterReasoningDetails,
             toolCalls: result.toolCalls,
         });
+        // Do not start tools if cancellation interrupted persistence of their assistant turn.
+        throwIfAborted(signal);
 
         const loaderCalls = result.toolCalls
             .map(call => ({ call, loader: nativeBundle.loaderMap.get(call.name) }))
@@ -668,7 +673,6 @@ async function runNativeGroupToolLoop(params: {
         let realResults: Awaited<ReturnType<typeof executeToolCalls>> = [];
         try {
             realResults = await Promise.all(textCalls.map(async (call) => {
-                throwIfAborted(signal);
                 const actor = resolveGroupToolActor(call.actor, nameToId);
                 if ("error" in actor) {
                     return { name: call.name, success: false, error: actor.error, actorName: actor.actorName };
@@ -679,8 +683,8 @@ async function runNativeGroupToolLoop(params: {
                     characterId: actor.characterId,
                     sourceEngine: "group_chat",
                     signal,
+                    preserveCompletedResultsOnAbort: true,
                 });
-                throwIfAborted(signal);
                 return attachGroupToolActor(toolResult!, actor);
             }));
         } catch (err) {
@@ -745,10 +749,8 @@ async function runNativeGroupToolLoop(params: {
         const notices = outcomes.map(item => (
             item.result.userNotice || (item.result.success ? `✓ ${item.result.name} 执行成功` : `✗ ${item.result.name}: ${item.result.error}`)
         )).filter(Boolean).join("；");
-        throwIfAborted(signal);
         if (notices) callbacks?.onToolNotice?.(notices);
 
-        throwIfAborted(signal);
         requestMessages.push({
             role: "assistant",
             content: assistantForToolContext,
@@ -758,7 +760,6 @@ async function runNativeGroupToolLoop(params: {
         });
         const toolExecutionId = createToolExecutionId();
         for (const outcome of outcomes) {
-            throwIfAborted(signal);
             callbacks?.onNativeToolResult?.({
                 toolCallId: outcome.nativeCall.id,
                 name: outcome.nativeCall.name,
@@ -775,11 +776,13 @@ async function runNativeGroupToolLoop(params: {
 
         const resultsForHistory = realResults.filter(result => result.persistToHistory !== false);
         const toolResultContent = resultsForHistory.length > 0 ? formatToolResults(resultsForHistory) : "";
-        throwIfAborted(signal);
         if (realResults.length > 0) {
             callbacks?.onToolExecution?.(realResults, toolResultContent || undefined, { toolExecutionId });
         }
 
+        // Results are now durable. Cancellation must prevent media follow-up and the
+        // next model request, not suppress the records for completed tool calls.
+        throwIfAborted(signal);
         await appendNativeMediaContext(requestMessages, realResults, config.enableImageRecognition, signal);
 
         if (outcomes.filter(item => item.result.continueConversation !== false).length === 0) {

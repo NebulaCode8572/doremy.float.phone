@@ -147,13 +147,34 @@ function normalizeNativeToolMessageAdjacency(messages: LlmRequestMessage[]): Llm
         if (consumed.has(i)) continue;
         const message = messages[i];
         if (message.role === "assistant" && message.toolCalls?.length) {
+            // A provider may reuse an ID in a later turn, but IDs inside one
+            // assistant tool-call batch must be unique.
+            const callIds = new Set<string>();
+            for (const call of message.toolCalls) {
+                const id = call.id?.trim();
+                if (!id || callIds.has(id)) {
+                    throw new Error("原生工具调用历史包含空 ID 或重复 ID，已阻止发送不完整的工具协议。");
+                }
+                callIds.add(id);
+            }
+
             result.push(message);
             for (const call of message.toolCalls) {
                 let found = -1;
                 for (let j = i + 1; j < messages.length; j += 1) {
                     if (consumed.has(j)) continue;
                     const candidate = messages[j];
-                    if (candidate.role === "tool" && candidate.toolCallId === call.id) { found = j; break; }
+                    // Tool results belong to the immediately preceding assistant turn.
+                    // Do not scan past a later assistant reply or user message: providers
+                    // may reuse call IDs across rounds, so doing so can steal a later result.
+                    // System/event messages may still be interleaved while a tool is running.
+                    if (candidate.role === "assistant" || candidate.role === "user") break;
+                    if (candidate.role === "tool" && candidate.toolCallId === call.id) {
+                        if (found >= 0) {
+                            throw new Error("原生工具调用历史包含重复的工具结果 ID，已阻止发送不一致的工具协议。");
+                        }
+                        found = j;
+                    }
                 }
                 if (found >= 0) {
                     consumed.add(found);
@@ -294,13 +315,18 @@ export function parseProviderStreamDelta(providerKind: LlmProviderKind, data: un
     return parseOpenAICompatibleStreamDelta(data);
 }
 
-function buildSamplingBody(preset: PresetConfig | null): Record<string, unknown> {
+function buildSamplingBody(preset: PresetConfig | null, config: ApiConfig): Record<string, unknown> {
     const enabled = resolveEnabledGenerationParameters(preset);
     const body: Record<string, unknown> = {};
-    if (enabled.has("temperature")) body.temperature = preset?.temperature ?? 0.8;
+    // DeepSeek Chat Completions defaults to thinking mode unless explicitly disabled.
+    // Its thinking mode ignores temperature/presence_penalty/frequency_penalty.
+    // Avoid sending misleading preset values; leave top_p intact because its behavior
+    // is model-specific and remains meaningful for some DeepSeek thinking models.
+    const deepSeekThinkingDefault = shouldEchoReasoningContent(config);
+    if (!deepSeekThinkingDefault && enabled.has("temperature")) body.temperature = preset?.temperature ?? 0.8;
     if (enabled.has("top_p")) body.top_p = preset?.top_p ?? 1.0;
-    if (enabled.has("frequency_penalty")) body.frequency_penalty = preset?.frequency_penalty ?? 0;
-    if (enabled.has("presence_penalty")) body.presence_penalty = preset?.presence_penalty ?? 0;
+    if (!deepSeekThinkingDefault && enabled.has("frequency_penalty")) body.frequency_penalty = preset?.frequency_penalty ?? 0;
+    if (!deepSeekThinkingDefault && enabled.has("presence_penalty")) body.presence_penalty = preset?.presence_penalty ?? 0;
     if (enabled.has("max_tokens") && preset?.openai_max_tokens && preset.openai_max_tokens > 0) {
         body.max_tokens = preset.openai_max_tokens;
     }
@@ -323,25 +349,71 @@ function shouldStringifyToolSchemaEnums(config: ApiConfig, baseUrl: string): boo
         || url.includes("generativelanguage.googleapis.com");
 }
 
-function stringifyToolSchemaEnums(value: unknown): Record<string, unknown> {
-    const converted = stringifyEnumValues(value);
-    return converted && typeof converted === "object" && !Array.isArray(converted)
-        ? converted as Record<string, unknown>
-        : {};
+/**
+ * Gemini FunctionDeclaration.parameters 只接受 OpenAPI 风格的受限 Schema 子集。
+ * 按 SullyOS utils/luckinToolBridge.ts 的做法递归白名单转换，而不是把
+ * MCP/JSON-Schema 原样透传；否则 additionalProperties、$schema、default、
+ * oneOf、pattern 等字段会让 Google 在生成前直接返回 INVALID_ARGUMENT。
+ *
+ * 仅在 Gemini 出口调用，其他 provider 保留原始 JSON Schema。
+ */
+const GEMINI_SCHEMA_TYPES = new Set(["string", "number", "integer", "boolean", "array", "object"]);
+
+function sanitizeGeminiSchemaNode(value: unknown, depth = 0): Record<string, unknown> {
+    if (!value || typeof value !== "object" || Array.isArray(value) || depth > 6) {
+        return { type: "string" };
+    }
+
+    const schema = value as Record<string, unknown>;
+    const result: Record<string, unknown> = {};
+
+    let schemaType = schema.type;
+    if (Array.isArray(schemaType)) {
+        const nonNullType = schemaType.find((item) => item !== "null");
+        if (schemaType.includes("null")) result.nullable = true;
+        schemaType = nonNullType;
+    }
+    if (typeof schemaType === "string" && GEMINI_SCHEMA_TYPES.has(schemaType.toLowerCase())) {
+        result.type = schemaType.toLowerCase();
+    }
+
+    if (typeof schema.description === "string") result.description = schema.description;
+    if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+        result.enum = schema.enum.map((item) => String(item));
+    }
+    if (schema.nullable === true) result.nullable = true;
+
+    const properties = schema.properties;
+    if (properties && typeof properties === "object" && !Array.isArray(properties)) {
+        result.type = result.type || "object";
+        const sanitizedProperties: Record<string, unknown> = {};
+        for (const [key, propertySchema] of Object.entries(properties as Record<string, unknown>)) {
+            sanitizedProperties[key] = sanitizeGeminiSchemaNode(propertySchema, depth + 1);
+        }
+        result.properties = sanitizedProperties;
+
+        if (Array.isArray(schema.required) && schema.required.length > 0) {
+            result.required = schema.required.filter(
+                (key): key is string => typeof key === "string" && Object.prototype.hasOwnProperty.call(sanitizedProperties, key),
+            );
+        }
+    }
+
+    if ((result.type === "array" || schema.items) && schema.items) {
+        result.type = result.type || "array";
+        result.items = sanitizeGeminiSchemaNode(schema.items, depth + 1);
+    }
+
+    if (!result.type) result.type = result.properties ? "object" : "string";
+    return result;
 }
 
-function stringifyEnumValues(value: unknown): unknown {
-    if (Array.isArray(value)) return value.map(stringifyEnumValues);
-    if (!value || typeof value !== "object") return value;
-
-    const record = value as Record<string, unknown>;
-    const next: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(record)) {
-        next[key] = key === "enum" && Array.isArray(item)
-            ? item.map((entry) => String(entry))
-            : stringifyEnumValues(item);
-    }
-    return next;
+/** Gemini 顶层 function parameters 必须是 object schema。 */
+function sanitizeToolSchemaForGemini(value: unknown): Record<string, unknown> {
+    const schema = sanitizeGeminiSchemaNode(value);
+    if (schema.type !== "object") return { type: "object", properties: {} };
+    if (!schema.properties) schema.properties = {};
+    return schema;
 }
 
 function textFromContent(content: string | LLMContentPart[]): string {
@@ -486,7 +558,6 @@ function buildOpenAICompatibleRequest(
     messages: LlmRequestMessage[],
     options: ProviderRequestOptions,
 ): LlmRequestPayload {
-    const sanitizeToolSchemaEnums = shouldStringifyToolSchemaEnums(config, baseUrl);
     const body: Record<string, unknown> = {
         model: config.defaultModel,
         messages: messages.map((message) => {
@@ -497,19 +568,24 @@ function buildOpenAICompatibleRequest(
                     content: message.content,
                 };
             }
-            if (message.role === "assistant" && message.toolCalls?.length) {
+            if (message.role === "assistant") {
                 const assistantMessage: Record<string, unknown> = {
                     role: "assistant",
-                    content: message.content || null,
-                    tool_calls: message.toolCalls.map((call) => ({
+                    content: message.toolCalls?.length ? (message.content || null) : openAIContent(message.content),
+                };
+                if (message.toolCalls?.length) {
+                    assistantMessage.tool_calls = message.toolCalls.map((call) => ({
                         id: call.id,
                         type: "function",
                         function: {
                             name: call.name,
                             arguments: JSON.stringify(call.args),
                         },
-                    })),
-                };
+                    }));
+                }
+                // DeepSeek thinking mode requires reasoning_content to be replayed
+                // on every prior assistant turn whenever tools are present, not only
+                // on assistant messages that themselves contain tool_calls.
                 if (message.reasoning && shouldEchoReasoningContent(config)) {
                     assistantMessage.reasoning_content = message.reasoning;
                 }
@@ -520,7 +596,7 @@ function buildOpenAICompatibleRequest(
             }
             return { role: message.role, content: openAIContent(message.content) };
         }),
-        ...buildSamplingBody(preset),
+        ...buildSamplingBody(preset, config),
     };
     // DeepSeek Flash defaults to high-effort thinking, which streams only
     // reasoning_content until the final answer starts. Keep ordinary chat
@@ -543,7 +619,7 @@ function buildOpenAICompatibleRequest(
             function: {
                 name: tool.name,
                 description: tool.description,
-                parameters: sanitizeToolSchemaEnums ? stringifyToolSchemaEnums(tool.parameters) : tool.parameters,
+                parameters: tool.parameters,
             },
         }));
     }
@@ -684,7 +760,7 @@ function buildGeminiRequest(
             functionDeclarations: options.tools.map((tool) => ({
                 name: tool.name,
                 description: tool.description,
-                parameters: stringifyToolSchemaEnums(tool.parameters),
+                parameters: sanitizeToolSchemaForGemini(tool.parameters),
             })),
         }];
     }
@@ -790,7 +866,7 @@ function extractOpenAICompatibleText(data: {
 function parseOpenAIToolCall(value: unknown): LlmToolCall {
     const call = value as { id?: string; function?: { name?: string; arguments?: string } };
     const name = String(call.function?.name ?? "");
-    const argsText = String(call.function?.arguments ?? "{}");
+    const argsText = String(call.function?.arguments ?? "");
     return {
         id: String(call.id || `tool_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`),
         name,
@@ -841,7 +917,7 @@ function parseGeminiResponse(data: unknown): LlmParsedResponse {
             const call: LlmToolCall = {
                 id: `gemini_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
                 name: String(item.functionCall.name ?? ""),
-                args: objectArgs(item.functionCall.args),
+                args: item.functionCall.args === undefined ? {} : objectArgs(item.functionCall.args),
             };
             // Gemini 2.5+ 把 thoughtSignature 放在和 functionCall 同一个 part 里，必须保留，下一轮请求时回传
             if (item.thoughtSignature) call.thoughtSignature = item.thoughtSignature;
@@ -882,7 +958,8 @@ function parseOpenAICompatibleStreamDelta(data: unknown): LlmStreamDelta {
         ? delta.tool_calls.map((value, fallbackIndex) => {
             const item = value as { index?: number; id?: string; function?: { name?: string; arguments?: string } };
             return {
-                index: typeof item.index === "number" ? item.index : fallbackIndex,
+                // OpenAI 的 index 是跨 chunk 稳定身份；缺失时不能用本 chunk 的数组位置冒充。
+                index: typeof item.index === "number" && Number.isInteger(item.index) && item.index >= 0 ? item.index : -1,
                 id: item.id,
                 name: item.function?.name,
                 argsText: item.function?.arguments,
@@ -908,10 +985,11 @@ function parseAnthropicStreamDelta(data: unknown): LlmStreamDelta {
             content: "",
             reasoning: "",
             toolCallDeltas: [{
-                index: typeof d.index === "number" ? d.index : 0,
+                // Anthropic content block index 必须存在，缺失时交由汇总层拒绝该批调用。
+                index: typeof d.index === "number" && Number.isInteger(d.index) && d.index >= 0 ? d.index : -1,
                 id: d.content_block.id,
                 name: d.content_block.name,
-                args: objectArgs(d.content_block.input ?? {}),
+                ...(d.content_block.input === undefined ? {} : { args: objectArgs(d.content_block.input) }),
             }],
         };
     }
@@ -921,7 +999,8 @@ function parseAnthropicStreamDelta(data: unknown): LlmStreamDelta {
             content: "",
             reasoning: "",
             toolCallDeltas: [{
-                index: typeof d.index === "number" ? d.index : 0,
+                // Anthropic content block index 必须存在，缺失时交由汇总层拒绝该批调用。
+                index: typeof d.index === "number" && Number.isInteger(d.index) && d.index >= 0 ? d.index : -1,
                 argsText: d.delta.partial_json ?? "",
             }],
         };
@@ -944,7 +1023,8 @@ function parseGeminiStreamDelta(data: unknown): LlmStreamDelta {
         if (item.functionCall) {
             const delta: LlmToolCallDelta = {
                 index: toolCallDeltas.length,
-                id: `gemini_${Date.now()}_${toolCallDeltas.length}`,
+                // Gemini 没有提供 tool-call ID；为每个完整 functionCall 生成独立身份。
+                id: `gemini_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
                 name: String(item.functionCall.name ?? ""),
                 args: objectArgs(item.functionCall.args),
             };
@@ -959,7 +1039,7 @@ function parseGeminiStreamDelta(data: unknown): LlmStreamDelta {
 }
 
 function parseStrictArgs(value: string): Record<string, unknown> {
-    if (!value.trim()) return {};
+    if (!value.trim()) throw new Error("工具参数缺失，不能默认使用空对象。");
     const parsed = JSON.parse(value) as unknown;
     return objectArgs(parsed);
 }

@@ -26,6 +26,48 @@ export function stripXmlTagBlocks(text: string, tags: readonly string[]): string
     return result;
 }
 
+// 与糯米机预览规则对齐：特殊协议块只在最终解析阶段处理，不提前显示原始标签。
+const STREAM_PREVIEW_BLOCK_TAGS = [
+    { open: /\[\[ACTION:CONTRACT\b/i, close: /\]\]/i },
+    { open: /\[\[(?:FS_)?DIARY_START\b/i, close: /\[\[(?:FS_)?DIARY_END\]\]/i },
+    { open: /\[html\]/i, close: /\[\/html\]/i },
+    { open: /^\s*\x60\x60\x60html\b/i, close: /^\s*\x60\x60\x60\s*$/i },
+    { open: /<[语語]音[^>]*>/i, close: /<\/\s*[语語]音\s*>/i },
+    { open: /<字幕>/i, close: /<\/字幕>/i },
+    { open: /<翻译>/i, close: /<\/翻译>/i },
+    { open: /<原文>/i, close: /<\/原文>/i },
+    { open: /<译文>/i, close: /<\/译文>/i },
+];
+
+function stripUnsafeStreamPreviewLines(input: string): string {
+    // 内嵌思考块不进入可见预览；未闭合时从开标签起隐藏到当前流尾。
+    let text = input.replace(/<(?:think|thinking|thought)\b[^>]*>[\s\S]*?(?:<\/\s*(?:think|thinking|thought)\s*>|$)/gi, "");
+    const kept: string[] = [];
+    let blockedBy: RegExp | null = null;
+    for (const line of text.split(/\r?\n/)) {
+        if (blockedBy) {
+            if (blockedBy.test(line)) blockedBy = null;
+            continue;
+        }
+        let blocked = false;
+        for (const block of STREAM_PREVIEW_BLOCK_TAGS) {
+            const open = block.open.exec(line);
+            if (!open) continue;
+            const close = block.close.exec(line);
+            if (!close || close.index <= open.index) blockedBy = block.close;
+            blocked = true;
+            break;
+        }
+        if (blocked) continue;
+        // 与糯米机一致：控制指令、定时消息和双语标记所在行不作为普通文字预览。
+        if (line.includes("[[") || /^\s*\[schedule_message\s*\|/i.test(line)
+            || /%%BILINGUAL%%|%%TRANS%%/i.test(line)) continue;
+        if (/<\/?(?:[语語]音|字幕|翻译|原文|译文|think|thinking|thought)\b/i.test(line)) continue;
+        kept.push(line);
+    }
+    return kept.join("\n");
+}
+
 /** 按字面量删除文本片段（预设 strip_texts）。与引擎 stripPresetTexts 同语义：
  *  纯 split/join，不走正则。预览侧供「先清洗原文再解析」使用，保证与最终清洗顺序一致。 */
 export function stripLiteralTexts(text: string, literals: readonly string[]): string {
@@ -63,9 +105,11 @@ export function cleanStreamText(raw: string, options?: { stripXmlTags?: readonly
     text = stripTextToolDirectives(text);
     const incompleteTool = text.match(TOOL_DIRECTIVE_START_RE);
     if (incompleteTool?.index !== undefined) text = text.slice(0, incompleteTool.index);
-    // 富媒体完整标签显示为附件占位；尚未闭合时也隐藏协议正文。
-    text = text.replace(MEDIA_DIRECTIVE_RE, "📎 ");
-    text = text.replace(INCOMPLETE_MEDIA_DIRECTIVE_RE, "📎 ");
+    // 流式预览不提前创建附件占位：完整或未闭合的媒体协议都先隐藏，
+    // 避免模型刚输出 [照片: / [语音条: 时先出现只有回形针图标的空气泡。
+    // 正式附件由最终消息解析器在整条回复完成后创建。
+    text = text.replace(MEDIA_DIRECTIVE_RE, "");
+    text = text.replace(INCOMPLETE_MEDIA_DIRECTIVE_RE, "");
     // 引用壳只隐藏标签，保留后面的实际回复。
     text = text.replace(/\[引用\s*[:：][^\]\r\n]*\]/g, "");
     text = text.replace(/\[引用\s*[:：][^\]\r\n]*$/g, "");
@@ -74,6 +118,18 @@ export function cleanStreamText(raw: string, options?: { stripXmlTags?: readonly
     text = text.replace(/\[[^\]\r\n]{0,32}拍了拍[^\]\r\n]*\]/g, "");
     // 行内状态值支持中文字段名，同时保留群聊的 [角色名]: 前缀。
     text = text.replace(/\[[^\]\r\n：:]{1,24}\s*[:：]\s*-?\d+(?:\.\d+)?\s*\]/g, "");
+    // 控制协议行、双语/语音/字幕块不提前作为普通聊天文字展示。
+    text = stripUnsafeStreamPreviewLines(text);
+    // 未完成尾句遇到潜在 XML 或双中括号协议起始符时，先截断危险尾部。
+    const lastLineBreak = text.lastIndexOf("\n");
+    const trailing = lastLineBreak >= 0 ? text.slice(lastLineBreak + 1) : text;
+    const markerIndexes = [trailing.indexOf("[["), trailing.indexOf("<"), trailing.indexOf("%%")].filter(index => index >= 0);
+    if (markerIndexes.length) {
+        const safeEnd = Math.min(...markerIndexes);
+        text = lastLineBreak >= 0
+            ? text.slice(0, lastLineBreak + 1) + trailing.slice(0, safeEnd)
+            : trailing.slice(0, safeEnd);
+    }
     // 压缩多余空行
     text = text.replace(/\n{3,}/g, "\n\n").trim();
     return text;
