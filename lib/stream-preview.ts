@@ -59,20 +59,20 @@ export function splitStreamPreviewSegments(text: string): string[] {
 }
 
 const STREAM_BLOCK_RULES: Array<{ open: RegExp; close: RegExp }> = [
-    { open: /\\[\\[ACTION:CONTRACT\\b/i, close: /\\]\\]/ },
-    { open: /\\[\\[(?:FS_)?DIARY_START/i, close: /\\[\\[(?:FS_)?DIARY_END\\]\\]/i },
-    { open: /\\[html\\]/i, close: /\\[\\/html\\]/i },
-    { open: /<[语語]音[^>]*>/, close: /<\\/\\s*[语語]音\\s*>/ },
-    { open: /<字幕>/, close: /<\\/字幕>/ },
-    { open: /<翻译>/, close: /<\\/翻译>/ },
+    { open: /\[\[ACTION:CONTRACT\b/i, close: /\]\]/ },
+    { open: /\[\[(?:FS_)?DIARY_START/i, close: /\[\[(?:FS_)?DIARY_END\]\]/i },
+    { open: /\[html\]/i, close: /\[\/html\]/i },
+    { open: /<[语語]音[^>]*>/, close: /<\/\s*[语語]音\s*>/ },
+    { open: /<字幕>/, close: /<\/字幕>/ },
+    { open: /<翻译>/, close: /<\/翻译>/ },
 ];
 
 function isStreamPreviewLineSafe(line: string): boolean {
     if (!line) return false;
     if (line.includes("[[")) return false;
-    if (/^\\[schedule_message\\s*\\|/i.test(line)) return false;
+    if (/^\[schedule_message\s*\|/i.test(line)) return false;
     if (/%%BILINGUAL%%|%%TRANS%%/i.test(line)) return false;
-    if (/<\\/?(?:[语語]音|字幕|翻译|原文|译文|think|thinking|thought)\\b/i.test(line)) return false;
+    if (/<\/?(?:[语語]音|字幕|翻译|原文|译文|think|thinking|thought)\b/i.test(line)) return false;
     return true;
 }
 
@@ -83,14 +83,14 @@ export function computeStreamPreviewSegments(
 ): string[] {
     if (!raw) return [];
     let fullText = cleanStreamText(raw, options);
-    fullText = fullText.replace(/<(?:think|thinking|thought)(?=\\s|>)[^>]*$/i, "");
-    const lastNewline = fullText.lastIndexOf("\\n");
+    fullText = fullText.replace(/<(?:think|thinking|thought)(?=\s|>)[^>]*$/i, "");
+    const lastNewline = fullText.lastIndexOf("\n");
     const completed = lastNewline < 0 ? "" : fullText.slice(0, lastNewline);
     const trailing = lastNewline < 0 ? fullText : fullText.slice(lastNewline + 1);
     const visible: string[] = [];
     let suppressUntil: RegExp | null = null;
 
-    for (const rawLine of completed.split(/\\r?\\n/)) {
+    for (const rawLine of completed.split(/\r?\n/)) {
         const line = rawLine.trim();
         if (!line) continue;
         if (suppressUntil) {
