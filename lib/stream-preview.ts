@@ -78,11 +78,26 @@ export function stripLiteralTexts(text: string, literals: readonly string[]): st
     return result;
 }
 
-/** 按空行把净化后的预览文本切成「一段一条」，与最终解析（parseAIResponse 的
- *  \n\n+ 分段规则）同源：已经出现空行的段落在生成过程中即可定型为独立气泡，
- *  只有最后一段仍在打字。cleanStreamText 已把 3+ 连续换行压成空行，这里直接切。 */
+/** 将完整行作为独立预览气泡；普通空格不切分。
+ * 语音及其字幕是原子块，先用占位符保护，切行后再还原，避免流式预览拆坏语音协议。
+ * 这是预览层规则；最终富媒体解析仍由 rich-message-parser 负责。 */
 export function splitStreamPreviewSegments(text: string): string[] {
-    return text.split(/\n\n+/).map(seg => seg.trim()).filter(Boolean);
+    const atom = String.fromCharCode(2);
+    const voiceBlocks: string[] = [];
+    const guarded = text.replace(
+        /(?:<字幕>[\s\S]*?<\/字幕>\s*)?<[语語]音[^>]*>[\s\S]*?<\/\s*[语語]音\s*>(?:\s*<字幕>[\s\S]*?<\/字幕>)?/g,
+        match => {
+            const index = voiceBlocks.push(match) - 1;
+            return `\n${atom}${index}${atom}\n`;
+        },
+    );
+    const atomPattern = new RegExp(`${atom}(\\d+)${atom}`, "g");
+    return guarded
+        .split(/(?:\r\n|\r|\n|\u2028|\u2029)+/)
+        .map(segment => segment.trim())
+        .filter(Boolean)
+        .map(segment => segment.replace(atomPattern, (_match, index: string) => voiceBlocks[Number(index)] ?? ""))
+        .filter(Boolean);
 }
 
 /** 剥掉不在气泡正文里展示的协议标签，保留对话正文（含群聊 [角色名]: 前缀）。
