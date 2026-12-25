@@ -118,30 +118,53 @@ function isStreamPreviewLineSafe(line: string): boolean {
     return true;
 }
 
-/** 预览气泡：文字或语音条占位。语音条与文字共用同一个 1.4s 放出队列，
- *  保证预览顺序、位置与正式落库消息一致，交接时不会突然在中间插进一条语音。 */
+/** 预览气泡：文字、语音条占位或拍一拍灰条。三者共用同一个 1.4s 放出队列，
+ *  保证预览顺序、位置与正式落库消息一致，交接时不会突然在中间插进一条语音或灰条。 */
 export type StreamPreviewSegment =
     | { kind: "text"; text: string }
-    | { kind: "audio"; label: string; duration: number };
+    | { kind: "audio"; label: string; duration: number }
+    | { kind: "poke"; sender: string; target: string };
 
 const AUDIO_DIRECTIVE_RE = /\[语音条\s*[：:]\s*([^\]\r\n]+)\]/g;
 const AUDIO_TOKEN_RE = /\x02AUDIO(\d+)\x02/g;
+const POKE_DIRECTIVE_RE = /\[([^\]\r\n]{1,20})拍了拍([^\]\r\n]{1,80})\]/g;
+const POKE_TOKEN_RE = /\x02POKE(\d+)\x02/g;
 
-/** 把净化后的单行展开为一条或多条预览气泡，保留语音条在原行中的位置。 */
-function expandPreviewSegments(line: string, audioDirectives: readonly string[]): StreamPreviewSegment[] {
+/** 把净化后的单行展开为一条或多条预览气泡，保留语音条与拍一拍在原行中的位置。 */
+function expandPreviewSegments(
+    line: string,
+    audioDirectives: readonly string[],
+    pokeDirectives: readonly { sender: string; target: string }[],
+): StreamPreviewSegment[] {
     const out: StreamPreviewSegment[] = [];
-    let last = 0;
+    const tokens: Array<{ index: number; length: number; segment: StreamPreviewSegment }> = [];
     for (const match of line.matchAll(AUDIO_TOKEN_RE)) {
-        const index = match.index ?? 0;
-        const before = line.slice(last, index).trim();
-        if (before) out.push({ kind: "text", text: before });
         const label = audioDirectives[Number(match[1])];
-        if (label) {
-            // 与最终 VoiceMessageBubble 的时长估算对齐（双语时只按原文计）
-            const speechText = label.includes("|") ? label.split("|")[0].trim() : label;
-            out.push({ kind: "audio", label, duration: Math.max(2, Math.ceil(speechText.length / 4)) });
-        }
-        last = index + match[0].length;
+        if (!label) continue;
+        // 与最终 VoiceMessageBubble 的时长估算对齐（双语时只按原文计）
+        const speechText = label.includes("|") ? label.split("|")[0].trim() : label;
+        tokens.push({
+            index: match.index ?? 0,
+            length: match[0].length,
+            segment: { kind: "audio", label, duration: Math.max(2, Math.ceil(speechText.length / 4)) },
+        });
+    }
+    for (const match of line.matchAll(POKE_TOKEN_RE)) {
+        const poke = pokeDirectives[Number(match[1])];
+        if (!poke) continue;
+        tokens.push({
+            index: match.index ?? 0,
+            length: match[0].length,
+            segment: { kind: "poke", sender: poke.sender, target: poke.target },
+        });
+    }
+    tokens.sort((a, b) => a.index - b.index);
+    let last = 0;
+    for (const token of tokens) {
+        const before = line.slice(last, token.index).trim();
+        if (before) out.push({ kind: "text", text: before });
+        out.push(token.segment);
+        last = token.index + token.length;
     }
     const after = line.slice(last).trim();
     if (after) out.push({ kind: "text", text: after });
@@ -151,19 +174,25 @@ function expandPreviewSegments(line: string, audioDirectives: readonly string[])
 /** 以累计全文计算安全的临时气泡。完整行可定型；控制块一律等最终解析。
  *  includeTrailing=false 时只返回已收到换行、内容已定型的完整行，未写完的尾行不提前露出，
  *  避免「先弹一个气泡、再往里一个个填字」；SSE 结束后再把它作为最后一段补进队列。
- *  完成的 [语音条:...] 以占位气泡参与同一节奏，未闭合的仍静默隐藏。 */
+ *  完成的 [语音条:...] 与 [A拍了拍B] 以占位气泡参与同一节奏，未闭合的仍静默隐藏。 */
 export function computeStreamPreviewSegments(
     raw: string,
     options?: { stripXmlTags?: readonly string[]; stripLiterals?: readonly string[]; includeTrailing?: boolean },
 ): StreamPreviewSegment[] {
     if (!raw) return [];
-    // 先保护完整语音条指令：cleanStreamText 会隐藏媒体标签，这里换成占位符，
-    // 让语音条作为独立气泡按原顺序进入预览队列；不完整的 [语音条:... 仍由 cleanStreamText 隐去。
+    // 先保护完整语音条与拍一拍指令：cleanStreamText 会隐藏媒体标签，这里换成占位符，
+    // 让它们作为独立气泡按原顺序进入预览队列；不完整的协议仍由 cleanStreamText 隐去。
     const audioDirectives: string[] = [];
-    const guardedRaw = raw.replace(AUDIO_DIRECTIVE_RE, (_match, label: string) => {
-        const index = audioDirectives.push(label.trim()) - 1;
-        return `\x02AUDIO${index}\x02`;
-    });
+    const pokeDirectives: Array<{ sender: string; target: string }> = [];
+    const guardedRaw = raw
+        .replace(AUDIO_DIRECTIVE_RE, (_match, label: string) => {
+            const index = audioDirectives.push(label.trim()) - 1;
+            return `\x02AUDIO${index}\x02`;
+        })
+        .replace(POKE_DIRECTIVE_RE, (_match, sender: string, target: string) => {
+            const index = pokeDirectives.push({ sender: sender.trim(), target: target.trim() }) - 1;
+            return `\x02POKE${index}\x02`;
+        });
     // cleanStreamText 末尾会 trim 掉换行，先记住原文是否已以换行收尾，
     // 这样收到换行符的那一帧就能把整段定型为独立气泡，不必等下一行首字。
     const rawEndsWithNewline = /[\r\n]$/.test(guardedRaw);
@@ -189,7 +218,7 @@ export function computeStreamPreviewSegments(
             if (closeAt < 0 || closeAt <= openAt) suppressUntil = opened.close;
             continue;
         }
-        if (isStreamPreviewLineSafe(line)) visible.push(...expandPreviewSegments(line, audioDirectives));
+        if (isStreamPreviewLineSafe(line)) visible.push(...expandPreviewSegments(line, audioDirectives, pokeDirectives));
     }
 
     if (!suppressUntil && options?.includeTrailing !== false && trailing.trim()) {
@@ -197,7 +226,7 @@ export function computeStreamPreviewSegments(
             .filter(index => index >= 0);
         const safeEnd = markerIndexes.length ? Math.min(...markerIndexes) : trailing.length;
         const safeTail = trailing.slice(0, safeEnd).trim();
-        if (safeTail && isStreamPreviewLineSafe(safeTail)) visible.push(...expandPreviewSegments(safeTail, audioDirectives));
+        if (safeTail && isStreamPreviewLineSafe(safeTail)) visible.push(...expandPreviewSegments(safeTail, audioDirectives, pokeDirectives));
     }
     return visible;
 }

@@ -458,9 +458,26 @@ function cancelOfflineGenerationRun(sessionId: string): boolean {
 
 const TIME_GAP = 1 * 60 * 1000;
 
-/** 流式预览里「新气泡」之间的间隔，模拟人连续发两条微信消息的自然节奏。
- *  每条气泡等整段话定型后一次性完整出现，不提前露出半句话、也不做逐字回放。 */
-const STREAM_BUBBLE_INTERVAL_MS = 1400;
+/** 流式预览里「新气泡」之间的间隔，模拟人连续发微信消息的自然节奏。
+ *  每条气泡等整段话定型后一次性完整出现，不提前露出半句话、也不做逐字回放。
+ *  间隔按内容长度动态估算：换气泡停顿 + 按正常打字速度（约 4 字/秒）算出的输入时间。 */
+const STREAM_BUBBLE_MIN_INTERVAL_MS = 1600;
+const STREAM_BUBBLE_MAX_INTERVAL_MS = 5200;
+const STREAM_BUBBLE_BASE_DELAY_MS = 600;
+const STREAM_BUBBLE_MS_PER_CHAR = 240;
+const STREAM_POKE_DELAY_MS = 1200;
+
+function computeStreamBubbleDelay(seg?: StreamPreviewSegment): number {
+    if (!seg) return STREAM_BUBBLE_MIN_INTERVAL_MS;
+    if (seg.kind === "poke") return STREAM_POKE_DELAY_MS;
+    if (seg.kind === "audio") {
+        // 语音条本身代表说话时长，间隔略短于整段时长
+        return Math.min(Math.max(seg.duration * 650, STREAM_BUBBLE_MIN_INTERVAL_MS), STREAM_BUBBLE_MAX_INTERVAL_MS);
+    }
+    const chars = seg.text.replace(/\s+/g, "").length;
+    const typing = STREAM_BUBBLE_BASE_DELAY_MS + chars * STREAM_BUBBLE_MS_PER_CHAR;
+    return Math.min(Math.max(typing, STREAM_BUBBLE_MIN_INTERVAL_MS), STREAM_BUBBLE_MAX_INTERVAL_MS);
+}
 
 /**
  * 通话分组的兜底边界：相邻两条消息间隔超过它，就认为这次通话已经结束。
@@ -1177,6 +1194,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const streamRevealTimerRef = useRef<number | null>(null);
     const streamRevealedBubbleCountRef = useRef(0);
     const streamLastBubbleAtRef = useRef(0);
+    const streamNextDelayRef = useRef(STREAM_BUBBLE_MIN_INTERVAL_MS);
     const streamTargetBubbleCountRef = useRef(0);
     const streamInputEndedRef = useRef(false);
     const streamDrainWaitersRef = useRef<Array<() => void>>([]);
@@ -1204,6 +1222,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         streamPreviewShownRef.current = false;
         streamRevealedBubbleCountRef.current = 0;
         streamLastBubbleAtRef.current = 0;
+        streamNextDelayRef.current = STREAM_BUBBLE_MIN_INTERVAL_MS;
         streamTargetBubbleCountRef.current = 0;
         streamInputEndedRef.current = false;
         resolveStreamDrainWaiters();
@@ -1258,16 +1277,19 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         if (forceAll) {
             visibleCount = totalBubbles;
         } else if (totalBubbles > 0) {
-            // 每 1.4 秒放出一条完整气泡，模拟人连续发两条微信消息；不提前显示半句话。
+            // 按内容长度估算间隔，模拟人连续发微信消息的自然打字节奏；不提前显示半句话。
             if (visibleCount === 0) {
                 visibleCount = 1;
                 streamLastBubbleAtRef.current = now;
-            } else if (visibleCount < totalBubbles && now - streamLastBubbleAtRef.current >= STREAM_BUBBLE_INTERVAL_MS) {
+            } else if (visibleCount < totalBubbles && now - streamLastBubbleAtRef.current >= streamNextDelayRef.current) {
                 visibleCount += 1;
                 streamLastBubbleAtRef.current = now;
             }
         }
         streamRevealedBubbleCountRef.current = visibleCount;
+        // 下一条气泡要等多久，取决于「即将出现的那条」有多长（长消息打字更久）。
+        const flatSegments = next?.parts ? next.parts.flatMap(part => part.segments) : next?.segments;
+        streamNextDelayRef.current = computeStreamBubbleDelay(flatSegments?.[visibleCount]);
 
         let shown = false;
         if (next?.parts) {
@@ -1290,7 +1312,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         if (shown) streamPreviewShownRef.current = true;
 
         if (!forceAll && visibleCount < totalBubbles) {
-            const wait = Math.max(60, STREAM_BUBBLE_INTERVAL_MS - (now - streamLastBubbleAtRef.current));
+            const wait = Math.max(60, streamNextDelayRef.current - (now - streamLastBubbleAtRef.current));
             streamRevealTimerRef.current = window.setTimeout(() => {
                 streamRevealTimerRef.current = null;
                 publishStreamPreview();
@@ -2227,9 +2249,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // Prevents flash of wrong scroll position, works reliably under transform: scale()
     const displayMessages = useMemo(() => {
         return [...messages, ...transientMessages]
-            // 角色回复里生成的「拍一拍」不再渲染成居中的灰色系统小字：
-            // 它会从连续气泡中间插出来打断阅读；用户自己点出的拍一拍（role=user）仍保留。
-            .filter(msg => !(msg.mediaType === "poke" && msg.role === "assistant"))
             .map((msg, index) => ({ msg, index }))
             .sort((a, b) => {
                 const orderDiff = compareChatMessages(a.msg, b.msg);
@@ -5532,6 +5551,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 }
                 continue;
             }
+            // 拍一拍灰条同样在预览队列里占位，按顺序对齐即可（发送者可能被「我」→角色名改写）。
+            if (message.mediaType === "poke") {
+                if (expected.kind === "poke") {
+                    ids.add(message.id);
+                    previewIndex += 1;
+                }
+                continue;
+            }
             if (message.mediaType || expected.kind !== "text") continue;
             const content = normalize(cleanStreamText(message.content || "", {
                 stripXmlTags: streamPreviewTagConfig.online,
@@ -6850,7 +6877,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         </div>
                     );
                 })}
-                {/* 流式生成预览：已定型的整段按 1.4s 节奏逐条放出；语音条也占同一队列，交接时不乱插 */}
+                {/* 流式生成预览：已定型的整段按 1.4s 节奏逐条放出；语音条与拍一拍灰条也占同一队列，交接时不乱插 */}
                 {!offlineMode && streamPreview && (() => {
                     const renderPreviewBubble = (
                         seg: StreamPreviewSegment,
@@ -6858,6 +6885,19 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         senderAvatar?: string | null,
                         senderName?: string,
                     ) => {
+                        if (seg.kind === "poke") {
+                            // 拍一拍灰条与正式消息同一结构（chat-msg-wrapper[data-role=system] + chat-sys-msg），
+                            // 预览期就按队列位置出现，落库交接时不会突然从两条气泡中间插出来。
+                            const displaySender = seg.sender === "我" ? (senderName || character?.name || "对方") : seg.sender;
+                            const displayTarget = seg.target === "我" ? (userIdentity?.name || "你") : seg.target;
+                            return (
+                                <div key={key} className="chat-msg-wrapper" data-role="system">
+                                    <div className="chat-sys-msg break-all max-w-[90%] relative">
+                                        {displaySender} 拍了拍 {displayTarget}
+                                    </div>
+                                </div>
+                            );
+                        }
                         const barCount = seg.kind === "audio" ? Math.min(Math.max(4, Math.round(seg.duration / 2)), 9) : 0;
                         const barCenter = (barCount - 1) / 2;
                         return (
@@ -6890,7 +6930,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                     ) : (
                                         <div className="chat-bubble-role-assistant rounded-md break-words">
                                             {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿 */}
-                                            <div className="whitespace-pre-wrap break-words">{seg.text}</div>
+                                            <div className="whitespace-pre-wrap break-words chat-stream-text">{seg.text}</div>
                                         </div>
                                     )}
                                 </div>

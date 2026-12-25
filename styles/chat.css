@@ -7220,7 +7220,8 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  opacity: 0.92;
+  /* 不再整体降透明度：预览气泡与落库后的正式气泡亮度一致，
+     交接时不会出现「闪一下变亮/变暗」的观感。 */
 }
 
 .chat-stream-bubble {
@@ -7232,7 +7233,8 @@
 /* 流式预览正文：轻量渲染，避免每帧 markdown/双语解析导致闪烁卡顿。
    保留换行与基础间距观感，与正式气泡（BilingualTextBlock）视觉接近。 */
 .chat-stream-text {
-  font-size: calc(14px * var(--app-text-scale, 1));
+  /* 与正式气泡 .chat-bubble-role-assistant 同字号/行高，落库交接时文字不会缩跳一下 */
+  font-size: calc(13.5px * var(--app-text-scale, 1));
   line-height: 1.7;
   color: var(--c-text-title, var(--c-text));
   overflow-wrap: break-word;
