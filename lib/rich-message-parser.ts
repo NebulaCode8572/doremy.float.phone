@@ -673,6 +673,12 @@ export function parseAIResponse(rawText: string, previousState: StateValue[]): P
     // 0. FIRST: extract ```html blocks and <style>+HTML before any processing
     const htmlBlockPlaceholders: { placeholder: string; original: string }[] = [];
     let protected_ = rawText;
+    // 角色输出里的「[A拍了拍B]」不再解析成居中的灰色系统小字（它总在连续气泡中间跳出来）。
+    // 纯动作标记直接去掉；若畸形标记把后续对白一起吞进方括号，则把对白正文留在气泡里。
+    protected_ = protected_.replace(/\[([^\]\n]{1,20})拍了拍([^\]\n]{1,80})\]/g, (_match, _sender: string, rest: string) => {
+        const tail = rest.match(/^([^\s，。！？、；：]{1,20})([\s\S]*)$/);
+        return tail ? tail[2].trim() : "";
+    });
     // Protect ```html...``` blocks
     protected_ = protected_.replace(/```html\s*\n[\s\S]*?```/g, (match) => {
         const placeholder = `\x00HTML_BLOCK_${htmlBlockPlaceholders.length}\x00`;

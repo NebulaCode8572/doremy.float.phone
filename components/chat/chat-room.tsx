@@ -2227,6 +2227,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // Prevents flash of wrong scroll position, works reliably under transform: scale()
     const displayMessages = useMemo(() => {
         return [...messages, ...transientMessages]
+            // 角色回复里生成的「拍一拍」不再渲染成居中的灰色系统小字：
+            // 它会从连续气泡中间插出来打断阅读；用户自己点出的拍一拍（role=user）仍保留。
+            .filter(msg => !(msg.mediaType === "poke" && msg.role === "assistant"))
             .map((msg, index) => ({ msg, index }))
             .sort((a, b) => {
                 const orderDiff = compareChatMessages(a.msg, b.msg);
