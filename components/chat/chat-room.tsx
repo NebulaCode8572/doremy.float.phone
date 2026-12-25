@@ -928,26 +928,29 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                 <button onClick={onTogglePlusMenu} disabled={inputLocked} className="ui-bare-btn text-[var(--c-text)] chat-input-action-hidden" style={inputLocked ? { opacity: 0.35 } : undefined}>
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
                 </button>
-                <button
-                    onClick={handleSubmit}
-                    onPointerDown={(e) => e.preventDefault()}
-                    tabIndex={-1}
-                    disabled={!isGenerating && (inputLocked || !inputText.trim())}
-                    style={inputLocked && !isGenerating ? { opacity: 0.35 } : undefined}
-                    className="ui-bare-btn text-[var(--c-text)] chat-input-send-btn"
-                    aria-label={isGenerating ? "停止本轮生成" : "发送"}
-                    title={isGenerating ? "停止本轮生成" : "发送"}
-                >
-                    {isGenerating ? (
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <circle cx="12" cy="12" r="10" />
-                            <rect x="9" y="9" width="6" height="6" rx="1" />
-                        </svg>
-                    ) : (
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
-                    )}
-                </button>
-                {!isGenerating && (
+                {/* 固定尺寸的尾部按钮槽：生成中放「停止」，生成结束放「+」。
+                    两个按钮始终留在 DOM 里，只切换显示，避免 isGenerating 一结束就
+                    增删 flex 子项导致整排图标重新 distribute、输入栏「抖一下」。 */}
+                <div className="chat-input-tail-slot">
+                    <button
+                        onClick={handleSubmit}
+                        onPointerDown={(e) => e.preventDefault()}
+                        tabIndex={-1}
+                        disabled={!isGenerating && (inputLocked || !inputText.trim())}
+                        style={inputLocked && !isGenerating ? { opacity: 0.35 } : undefined}
+                        className="ui-bare-btn text-[var(--c-text)] chat-input-send-btn"
+                        aria-label={isGenerating ? "停止本轮生成" : "发送"}
+                        title={isGenerating ? "停止本轮生成" : "发送"}
+                    >
+                        {isGenerating ? (
+                            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <circle cx="12" cy="12" r="10" />
+                                <rect x="9" y="9" width="6" height="6" rx="1" />
+                            </svg>
+                        ) : (
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
+                        )}
+                    </button>
                     <button
                         className="ui-bare-btn text-[var(--c-text)] chat-input-ai-btn"
                         title={!inputLocked && inputText.trim() ? "发送输入框内容并触发回复" : "触发 AI 主动回复"}
@@ -972,7 +975,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                             <path d="M12 7v10M7 12h10" />
                         </svg>
                     </button>
-                )}
+                </div>
             </div>
 
             {showPlusMenu && (

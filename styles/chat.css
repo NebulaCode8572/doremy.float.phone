@@ -7405,3 +7405,37 @@
 .chat-input-bar[data-ui="input"][data-is-generating="true"] .chat-input-send-btn svg {
   display: block !important;
 }
+
+/* 尾部按钮槽：生成中与空闲态始终占据相同的 43px 宽、38px 高，
+   两颗按钮叠在同一位置按状态切换显示，生成结束时整排图标不再重新 distribute。 */
+.chat-input-bar[data-ui="input"] .chat-input-tail-slot {
+  position: relative;
+  flex: 0 0 43px;
+  width: 43px;
+  height: 38px;
+  margin-left: 4px;
+}
+.chat-input-bar[data-ui="input"] .chat-input-tail-slot .chat-input-send-btn,
+.chat-input-bar[data-ui="input"] .chat-input-tail-slot .chat-input-ai-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+  margin-left: 0;
+}
+.chat-input-bar[data-ui="input"][data-is-generating="true"] .chat-input-ai-btn {
+  display: none !important;
+}
+.chat-input-bar[data-ui="input"][data-is-generating="false"] .chat-input-ai-btn {
+  display: inline-flex !important;
+}
+.chat-input-bar[data-ui="input"][data-has-text="true"][data-is-generating="false"] .chat-input-tail-slot {
+  flex: 0 0 auto;
+  width: auto;
+}
+.chat-input-bar[data-ui="input"][data-has-text="true"][data-is-generating="false"] .chat-input-tail-slot .chat-input-send-btn {
+  position: static;
+  margin-left: 0;
+}
+.chat-input-bar[data-ui="input"][data-has-text="true"][data-is-generating="false"] .chat-input-ai-btn {
+  display: none !important;
+}

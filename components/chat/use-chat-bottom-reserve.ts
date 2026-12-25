@@ -29,6 +29,7 @@ export function useChatBottomReserve<TWrapper extends HTMLElement, TScroll exten
         let observer: ResizeObserver | null = null;
         let lastClientHeight = 0;
         let lastNearBottom = true;
+        let lastReserveHeight = -1;
 
         const scheduleStickToBottom = () => {
             if (bottomScrollFrame) window.cancelAnimationFrame(bottomScrollFrame);
@@ -50,10 +51,15 @@ export function useChatBottomReserve<TWrapper extends HTMLElement, TScroll exten
             const el = scrollRef.current;
             const height = Math.ceil(overlay.getBoundingClientRect().height);
 
-            if (height > 0) {
-                wrapper.style.setProperty(CHAT_BOTTOM_RESERVE_CSS_VAR, `${height}px`);
-            } else {
-                wrapper.style.removeProperty(CHAT_BOTTOM_RESERVE_CSS_VAR);
+            // 高度没变时不要重复写 CSS 变量：生成结束时滚动容器/输入栏会连续触发多次
+            // ResizeObserver，重复写同值仍会让样式失效，毛玻璃输入栏可能重栅格化抖一帧。
+            if (height !== lastReserveHeight) {
+                lastReserveHeight = height;
+                if (height > 0) {
+                    wrapper.style.setProperty(CHAT_BOTTOM_RESERVE_CSS_VAR, `${height}px`);
+                } else {
+                    wrapper.style.removeProperty(CHAT_BOTTOM_RESERVE_CSS_VAR);
+                }
             }
 
             if (el) {
