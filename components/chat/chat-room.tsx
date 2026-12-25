@@ -1207,6 +1207,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const streamInputEndedRef = useRef(false);
     const streamDrainWaitersRef = useRef<Array<() => void>>([]);
     const offlineStreamAccumRef = useRef("");
+    // 当前已提交到 React 的预览内容签名：流式增量期间可见预览没变化时跳过 setState，
+    // 避免每个 60ms 节流窗口都让整个聊天室（头部/消息列表/输入栏）白重渲染一次。
+    const streamPreviewSigRef = useRef("");
 
     const resolveStreamDrainWaiters = () => {
         const waiters = streamDrainWaitersRef.current;
@@ -1226,6 +1229,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }
         streamAccumRef.current = "";
         streamPreviewDirtyRef.current = false;
+        streamPreviewSigRef.current = "";
         streamBaselineIdsRef.current = null;
         streamPreviewShownRef.current = false;
         streamRevealedBubbleCountRef.current = 0;
@@ -1245,7 +1249,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         // 流式未结束时不展示尚未写完的尾行：每条气泡都等整段话定型后一次性出现。
         const includeTrailing = forceAll || streamInputEndedRef.current;
         if (!raw.trim()) {
-            setStreamPreview(null);
+            if (streamPreviewSigRef.current !== "") {
+                streamPreviewSigRef.current = "";
+                setStreamPreview(null);
+            }
             streamTargetBubbleCountRef.current = 0;
             if (includeTrailing) resolveStreamDrainWaiters();
             return;
@@ -1300,6 +1307,18 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         streamNextDelayRef.current = computeStreamBubbleDelay(flatSegments?.[visibleCount]);
 
         let shown = false;
+        let nextPreview: null | {
+            segments?: StreamPreviewSegment[];
+            parts?: { characterId: string; characterName: string; segments: StreamPreviewSegment[] }[];
+        } = null;
+        const sigOfSegments = (segments: StreamPreviewSegment[]) => segments.map(seg => (
+            seg.kind === "text"
+                ? `t${seg.text.length}:${seg.text}`
+                : seg.kind === "audio"
+                    ? `a${seg.duration}`
+                    : `p${seg.sender}>${seg.target}`
+        )).join("\u0001");
+        let nextSig = "";
         if (next?.parts) {
             let left = visibleCount;
             const visibleParts: typeof next.parts = [];
@@ -1310,12 +1329,23 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 if (segs.length) visibleParts.push({ ...part, segments: segs });
             }
             shown = visibleParts.length > 0;
-            setStreamPreview(shown ? { parts: visibleParts } : null);
+            if (shown) {
+                nextPreview = { parts: visibleParts };
+                nextSig = visibleParts.map(part => `${part.characterId}:${sigOfSegments(part.segments)}`).join("\u0002");
+            }
         } else if (next?.segments) {
             shown = visibleCount > 0;
-            setStreamPreview(shown ? { segments: next.segments.slice(0, visibleCount) } : null);
-        } else {
-            setStreamPreview(null);
+            if (shown) {
+                const visibleSegments = next.segments.slice(0, visibleCount);
+                nextPreview = { segments: visibleSegments };
+                nextSig = sigOfSegments(visibleSegments);
+            }
+        }
+        // 可见内容没变时完全不动 state：模型还在吐同一段未定型的尾行时，
+        // 不再每 60ms 触发整页重渲染（也减少整屏重绘带来的闪烁）。
+        if (nextSig !== streamPreviewSigRef.current) {
+            streamPreviewSigRef.current = nextSig;
+            setStreamPreview(shown ? nextPreview : null);
         }
         if (shown) streamPreviewShownRef.current = true;
 
@@ -2366,6 +2396,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     }, []);
     useLayoutEffect(() => {
         if (!streamPreview && !offlineStreamPreview) return;
+        // 先同步贴底：layout effect 在浏览器绘制之前执行，新的预览气泡出现/长高的这一帧
+        // 就已经滚到底，不会出现「先停在旧位置、下一帧才跳回底部」的整页闪跳。
+        if (isNearBottomRef.current) {
+            const el = scrollRef.current;
+            if (el) el.scrollTop = el.scrollHeight;
+        }
         followStreamScroll();
     }, [streamPreview, offlineStreamPreview, offlineMode, followStreamScroll]);
 

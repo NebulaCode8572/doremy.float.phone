@@ -1124,6 +1124,15 @@
        .app-root 被裁掉，底部栏随之顶回可视区。上移量可在「状态栏」弹窗里按设备调节，
        让它约等于真实状态栏高度即可铺满。0 = 不上移（iOS 等能全屏的浏览器保持 0）。 */
     margin-top: calc(-1 * var(--status-bar-drop, 0px));
+    /* 默认不加 transform / will-change：只用 layout containment 给 position:fixed 的
+       后代保留「手机壳」包含块。之前常驻 translate3d(0,…)+will-change:transform 会把
+       整个手机（含聊天室）提升成一张巨型 GPU 合成层，Android WebView 流式更新内容时
+       整层 tile 重栅格化会出现约一帧的整页闪白。
+       只有键盘手动抬升（html[data-kb-lift]）时才切到 3D 位移。 */
+    contain: layout;
+  }
+
+  html[data-kb-lift="1"] .phone-shell-wrap {
     transform: translate3d(0, calc(-1 * var(--mobile-keyboard-lift, 0px)), 0);
     /* 移除 transform 过渡动画：Android 键盘弹出后该过渡会让 .phone-shell-wrap 在
        点击交互期间持续移动（pointerdown→pointerup 间按钮被顶走数十像素），导致

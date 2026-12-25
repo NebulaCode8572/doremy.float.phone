@@ -954,8 +954,13 @@ function useAndroidCaretKeyboardLift() {
       currentLift = rounded;
       if (rounded > 0) {
         root.style.setProperty("--mobile-keyboard-lift", `${rounded}px`);
+        // 仅在真的需要抬升键盘时才启用 3D 位移（见 phone-shell.css）：
+        // 常驻 translate3d + will-change 会把整屏提升为一个大 GPU 合成层，
+        // Android WebView 流式重绘时整层 tile 重栅格化会出现「整页瞬闪」。
+        root.dataset.kbLift = "1";
       } else {
         root.style.removeProperty("--mobile-keyboard-lift");
+        delete root.dataset.kbLift;
       }
     };
 
@@ -1037,6 +1042,7 @@ function useAndroidCaretKeyboardLift() {
       viewport?.removeEventListener("resize", handleViewportChange);
       viewport?.removeEventListener("scroll", handleViewportChange);
       root.style.removeProperty("--mobile-keyboard-lift");
+      delete root.dataset.kbLift;
     };
   }, []);
 }
