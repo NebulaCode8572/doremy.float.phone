@@ -252,9 +252,21 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
                         meta.prevCount ?? 0,
                         followUpIndex,
                         existingMessages,
-                        { silent: options?.silent !== false, ...(shortcutMarker ? { shortcutMarker } : {}) },
+                        {
+                            silent: options?.silent !== false,
+                            // 沿用云端生成时间：补拉旧主动消息时不能按“当前时间”排到最新一轮后面，
+                            // 否则模型会把旧消息当成最新上下文，忽略用户刚发的新消息。
+                            createdAt: entry.created_at,
+                            ...(shortcutMarker ? { shortcutMarker } : {}),
+                        },
                     );
-                    if (hasVisible && newCount < 10) scheduleFollowUp(sessionId, newCount, stateValues);
+                    // 只有刚生成的消息才可能重新排追问；补拉历史消息不再触发旧的焦虑追问/离线兜底。
+                    const entryAgeMs = Date.now() - Date.parse(entry.created_at);
+                    if (hasVisible && newCount < 10 && Number.isFinite(entryAgeMs) && entryAgeMs < 10 * 60 * 1000) {
+                        scheduleFollowUp(sessionId, newCount, stateValues);
+                    }
+                    // 让补进来的历史消息按真实时间归位，而不是排在当前对话末尾。
+                    reindexSessionMessageOrdersByTime(sessionId);
                     if (meta.proactiveCall === true) {
                         // 服务端已经确定并发起了主动来电；无论用户是否接听，都在聊天里留下一条来电记录。
                         // 锁屏接听路径会先合并 outbox，再打开通话页，因此通话页可识别这条记录并避免重复插入。
