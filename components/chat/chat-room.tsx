@@ -7011,8 +7011,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                         </div>
                                     ) : (
                                         <div className="chat-bubble-role-assistant rounded-md break-words">
-                                            {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿 */}
-                                            <div className="whitespace-pre-wrap break-words chat-stream-text">{seg.text}</div>
+                                            {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿。
+                                                同时挂 chat-markdown 类名并继承字号/行高：用户自定义 CSS（例如示例里
+                                                .chat-markdown { font-size: 15px; line-height: 1.7 }）会同时作用于正式气泡，
+                                                预览如果写死 13.5px，就会「先小字、落库后变大」。 */}
+                                            <div className="chat-markdown whitespace-pre-wrap break-words chat-stream-text">{seg.text}</div>
                                         </div>
                                     )}
                                 </div>

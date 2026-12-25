@@ -7233,11 +7233,12 @@
 /* 流式预览正文：轻量渲染，避免每帧 markdown/双语解析导致闪烁卡顿。
    保留换行与基础间距观感，与正式气泡（BilingualTextBlock）视觉接近。 */
 .chat-stream-text {
-  /* 与正式气泡 .chat-bubble-role-assistant 同字号/行高，落库交接时文字不会缩跳一下。
-     注意不要单独覆盖 line-height：正式气泡正文继承 1.5，预览若用 1.7 会让行距显得更空、
-     字形看起来变小，落库瞬间又收紧、气泡高度跳一下，产生「闪一下」的观感。 */
-  font-size: calc(13.5px * var(--app-text-scale, 1));
-  color: var(--c-text-title, var(--c-text));
+  /* 字号、行高、颜色一律继承：正式气泡正文由 .chat-markdown / 气泡容器决定，
+     用户自定义 CSS 常改 .chat-markdown 的字号（如 15px）。预览若写死 13.5px 或单独设
+     line-height，落库交接时就会先小后大 / 高度跳一下。让预览与正式共用同一套继承链即可。 */
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
   overflow-wrap: break-word;
 }
 
