@@ -471,6 +471,10 @@ const TIME_GAP = 1 * 60 * 1000;
  *  间隔按内容长度动态估算：换气泡停顿 + 按正常打字速度（约 4 字/秒）算出的输入时间。 */
 const STREAM_BUBBLE_MIN_INTERVAL_MS = 1600;
 const STREAM_BUBBLE_MAX_INTERVAL_MS = 5200;
+// 语音条按说话时长计间隔，上限放宽避免长语音被压成短停顿
+const STREAM_AUDIO_MAX_INTERVAL_MS = 10000;
+// 定时器与时间判断的容差，避免 setTimeout 早触发 1~2ms 导致多等一个 60ms 定时器
+const STREAM_REVEAL_TIMER_SLACK_MS = 12;
 const STREAM_BUBBLE_BASE_DELAY_MS = 600;
 const STREAM_BUBBLE_MS_PER_CHAR = 240;
 const STREAM_POKE_DELAY_MS = 1200;
@@ -479,8 +483,8 @@ function computeStreamBubbleDelay(seg?: StreamPreviewSegment): number {
     if (!seg) return STREAM_BUBBLE_MIN_INTERVAL_MS;
     if (seg.kind === "poke") return STREAM_POKE_DELAY_MS;
     if (seg.kind === "audio") {
-        // 语音条本身代表说话时长，间隔略短于整段时长
-        return Math.min(Math.max(seg.duration * 650, STREAM_BUBBLE_MIN_INTERVAL_MS), STREAM_BUBBLE_MAX_INTERVAL_MS);
+        // 语音条直接用语音时长作为间隔（约等于真人录完/播放完一条语音的时间）
+        return Math.min(Math.max(seg.duration * 1000, STREAM_BUBBLE_MIN_INTERVAL_MS), STREAM_AUDIO_MAX_INTERVAL_MS);
     }
     const chars = seg.text.replace(/\s+/g, "").length;
     const typing = STREAM_BUBBLE_BASE_DELAY_MS + chars * STREAM_BUBBLE_MS_PER_CHAR;
@@ -1288,6 +1292,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         streamTargetBubbleCountRef.current = totalBubbles;
 
         const now = Date.now();
+        const flatSegments = next?.parts ? next.parts.flatMap(part => part.segments) : next?.segments;
         let visibleCount = streamRevealedBubbleCountRef.current;
         if (forceAll) {
             visibleCount = totalBubbles;
@@ -1296,15 +1301,22 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             if (visibleCount === 0) {
                 visibleCount = 1;
                 streamLastBubbleAtRef.current = now;
-            } else if (visibleCount < totalBubbles && now - streamLastBubbleAtRef.current >= streamNextDelayRef.current) {
-                visibleCount += 1;
-                streamLastBubbleAtRef.current = now;
+            } else if (visibleCount < totalBubbles) {
+                // 必须用「即将出现的这一条」自己的长度实时算等待时间。
+                // 旧实现只看上一次发布时缓存的间隔：当时下一条多半还没定型，缓存的是
+                // MIN 1.6s 兜底值；模型稍微吐慢一点（超过 1.6s）新行一到达就被直接放行，
+                // 长气泡/长语音的节奏完全失效，表现为「时灵时不灵」。
+                const pendingDelay = computeStreamBubbleDelay(flatSegments?.[visibleCount]);
+                if (now - streamLastBubbleAtRef.current + STREAM_REVEAL_TIMER_SLACK_MS >= pendingDelay) {
+                    visibleCount += 1;
+                    streamLastBubbleAtRef.current = now;
+                }
             }
         }
         streamRevealedBubbleCountRef.current = visibleCount;
         // 下一条气泡要等多久，取决于「即将出现的那条」有多长（长消息打字更久）。
-        const flatSegments = next?.parts ? next.parts.flatMap(part => part.segments) : next?.segments;
-        streamNextDelayRef.current = computeStreamBubbleDelay(flatSegments?.[visibleCount]);
+        const nextDelay = computeStreamBubbleDelay(visibleCount < totalBubbles ? flatSegments?.[visibleCount] : undefined);
+        streamNextDelayRef.current = nextDelay;
 
         let shown = false;
         let nextPreview: null | {
@@ -1350,7 +1362,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         if (shown) streamPreviewShownRef.current = true;
 
         if (!forceAll && visibleCount < totalBubbles) {
-            const wait = Math.max(60, streamNextDelayRef.current - (now - streamLastBubbleAtRef.current));
+            const wait = Math.max(60, nextDelay - (now - streamLastBubbleAtRef.current) + STREAM_REVEAL_TIMER_SLACK_MS);
             streamRevealTimerRef.current = window.setTimeout(() => {
                 streamRevealTimerRef.current = null;
                 publishStreamPreview();
