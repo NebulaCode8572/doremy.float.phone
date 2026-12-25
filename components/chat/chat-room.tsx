@@ -786,23 +786,55 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     }), [appendText]);
 
     // 用元素内联 !important 锁死两种输入状态（CSS 优先级最高，用户自定义样式盖不过）：
-    // 无字（含发完清空后）显示「+」、隐藏发送/停止按钮；有字显示绿色「发送」、隐藏「+」。
-    // 只改 display，按钮尺寸与排版完全沿用原有样式。
+    // 无字（含发完清空后）固定为「语音｜固定宽度输入框｜笑脸｜+」，三个按钮与输入框
+    // 尺寸全部锁定为原生值，任何一个都不会消失、缩小或让输入框被拉长；
+    // 有字时固定为「语音｜输入框｜笑脸｜绿色发送」，隐藏「+」。
     const sendBtnRef = useRef<HTMLButtonElement>(null);
     const aiBtnRef = useRef<HTMLButtonElement>(null);
+    const menuBtnRef = useRef<HTMLButtonElement>(null);
+    const stickerBtnRef = useRef<HTMLButtonElement>(null);
     const hasInputText = Boolean(inputText.trim());
+
+    const LOCKED_BTN_PROPS: Array<[string, string]> = [
+        ["display", "inline-flex"],
+        ["visibility", "visible"],
+        ["flex", "0 0 38px"],
+        ["width", "38px"],
+        ["min-width", "38px"],
+        ["height", "38px"],
+    ];
+    const LOCKED_PROP_NAMES = LOCKED_BTN_PROPS.map(([name]) => name);
+
     useLayoutEffect(() => {
+        const clearLocks = (el: HTMLElement | null) => {
+            if (!el) return;
+            for (const name of LOCKED_PROP_NAMES) el.style.removeProperty(name);
+        };
+        // 空输入态：语音、笑脸、+ 三个按钮全部固定尺寸并常驻，杜绝任何一帧的重排/伸缩。
+        const emptyStateButtons = [menuBtnRef.current, stickerBtnRef.current, aiBtnRef.current];
+        for (const btn of emptyStateButtons) {
+            if (!hasInputText && btn) {
+                for (const [name, value] of LOCKED_BTN_PROPS) btn.style.setProperty(name, value, "important");
+            } else {
+                clearLocks(btn);
+            }
+        }
+        // 发送/停止按钮与「+」互斥；无字态彻底不占位。
+        clearLocks(sendBtnRef.current);
         sendBtnRef.current?.style.setProperty("display", hasInputText ? "inline-flex" : "none", "important");
-        const aiBtn = aiBtnRef.current;
-        if (!aiBtn) return;
-        aiBtn.style.setProperty("display", hasInputText ? "none" : "inline-flex", "important");
-        if (!hasInputText) {
-            // 同时防止自定义 CSS 用 visibility / width:0 / flex:0 把加号藏掉或挤出屏幕
-            aiBtn.style.setProperty("visibility", "visible", "important");
-            aiBtn.style.setProperty("flex", "0 0 38px", "important");
-            aiBtn.style.setProperty("width", "38px", "important");
-            aiBtn.style.setProperty("min-width", "38px", "important");
-            aiBtn.style.setProperty("height", "38px", "important");
+        if (hasInputText) aiBtnRef.current?.style.setProperty("display", "none", "important");
+        // 输入框高度固定为单行 38px，避免清空后残留多行高度或逐帧高度变化。
+        const textarea = textareaRef.current;
+        if (textarea) {
+            if (!hasInputText) {
+                textarea.style.setProperty("height", "38px", "important");
+                textarea.style.setProperty("min-height", "38px", "important");
+                textarea.style.setProperty("max-height", "38px", "important");
+            } else {
+                textarea.style.removeProperty("height");
+                textarea.style.removeProperty("min-height");
+                textarea.style.removeProperty("max-height");
+            }
         }
     }, [hasInputText]);
 
@@ -930,6 +962,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
 
             <div className="chat-input-actions">
                 <button
+                    ref={menuBtnRef}
                     type="button"
                     onClick={onTogglePlusMenu}
                     disabled={inputLocked}
@@ -942,7 +975,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                         <path d="M3 15c2 0 2-6 4-6s2 6 4 6 2-6 4-6 2 6 4 6" />
                     </svg>
                 </button>
-                <button onClick={onToggleStickerPanel} disabled={inputLocked} className="ui-bare-btn text-[var(--c-text)] chat-input-sticker-btn" style={inputLocked ? { opacity: 0.35 } : undefined} aria-label="贴纸" title="贴纸">
+                <button ref={stickerBtnRef} onClick={onToggleStickerPanel} disabled={inputLocked} className="ui-bare-btn text-[var(--c-text)] chat-input-sticker-btn" style={inputLocked ? { opacity: 0.35 } : undefined} aria-label="贴纸" title="贴纸">
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M8 14s1.5 2 4 2 4-2 4-2" /><line x1="9" y1="9" x2="9.01" y2="9" /><line x1="15" y1="9" x2="15.01" y2="9" /></svg>
                 </button>
                 <button onClick={onToggleStickerPanel} disabled={inputLocked} className="ui-bare-btn text-[var(--c-text)] chat-input-action-hidden" style={inputLocked ? { opacity: 0.35 } : undefined}>
