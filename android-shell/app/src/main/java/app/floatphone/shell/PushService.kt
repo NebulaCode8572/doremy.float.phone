@@ -31,6 +31,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -92,6 +93,11 @@ class PushService : Service() {
     private var msgSeq = 2
     private var notifId = 100
     private var shellSubRegisteredUserId: String? = null
+
+    /** 断线期间补发过的回传箱 id；只弹通知，不标记 consumed，聊天合并仍由 App 打开时完成。 */
+    private val caughtUpOutboxIds = ArrayDeque<String>()
+    /** 本次进程内实时广播已弹过的正文，避免补发与实时广播重复弹同一条。 */
+    private val recentBroadcastBodies = ArrayDeque<String>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -265,6 +271,11 @@ class PushService : Service() {
                         val reply = msg.optJSONObject("payload")
                         if (reply?.optString("status") == "ok") {
                             updateKeepAlive("已连接，等待角色消息")
+                            // Supabase Realtime broadcast 是「发完即忘」：壳休眠/断线期间
+                            // 服务端生成的消息只会落在 push_outbox，广播直接丢弃。
+                            // 每次频道订阅成功主动补一次回传箱，把断线期间漏掉的消息补弹通知；
+                            // 不标记 consumed，App 打开时照常合并进聊天记录。
+                            catchUpMissedOutbox()
                         } else {
                             val reason = reply?.optJSONObject("response")?.optString("reason").orEmpty()
                             updateKeepAlive(if (reason.isNotEmpty()) "频道订阅失败：$reason" else "频道订阅失败，稍后重试")
@@ -306,6 +317,10 @@ class PushService : Service() {
                             return
                         }
                     }
+                    synchronized(recentBroadcastBodies) {
+                        recentBroadcastBodies.addLast(text2)
+                        while (recentBroadcastBodies.size > 200) recentBroadcastBodies.removeFirst()
+                    }
                     showMessageNotification(title, text2, body.optString("sessionId"), body.optString("avatar"))
                 }
             }
@@ -330,6 +345,89 @@ class PushService : Service() {
         socket?.cancel()
         socket = null
         return normal
+    }
+
+    // ── 断线补发：Realtime broadcast 不排队，重连后从回传箱补弹漏掉的通知 ──
+    private fun catchUpMissedOutbox() {
+        thread(name = "shell-push-catchup") {
+            runCatching {
+                val prefs = getSharedPreferences("shell_push_catchup", Context.MODE_PRIVATE)
+                val connectedAtMs = System.currentTimeMillis()
+                val storedAt = prefs.getLong("last_catchup_at", 0L)
+                // 首次安装只补最近 24 小时，避免把更早的历史消息一口气全弹出来；
+                // 之后只补「上次补发之后、本次重连之前」这一段，进程重启也不会重播。
+                val windowStart = if (storedAt > 0L) storedAt - 60_000L else connectedAtMs - 24 * 60 * 60 * 1000L
+
+                val cookie = CookieManager.getInstance().getCookie(MainActivity.SITE_URL).orEmpty()
+                val builder = Request.Builder()
+                    .url("${MainActivity.SITE_URL}/api/push/outbox")
+                    .header("Accept", "application/json")
+                // 空 Cookie 头可能被服务端/WAF 拒绝，为空时干脆不带这个头。
+                if (cookie.isNotEmpty()) builder.header("Cookie", cookie)
+                client.newCall(builder.build()).execute().use { response ->
+                    if (!response.isSuccessful) return@use
+                    val json = JSONObject(response.body?.string().orEmpty())
+                    if (!json.optBoolean("ok")) return@use
+                    val entries = json.optJSONArray("entries") ?: return@use
+                    for (i in 0 until entries.length()) {
+                        if (stopped) return@use
+                        val entry = entries.optJSONObject(i) ?: continue
+                        val id = entry.optString("id")
+                        if (id.isEmpty()) continue
+                        val createdMs = runCatching {
+                            Instant.parse(entry.optString("created_at")).toEpochMilli()
+                        }.getOrDefault(0L)
+                        // 只补上次补发之后、本次连接建立之前生成的条目：
+                        // 本次连接之后的走实时广播，避免重复弹。
+                        if (createdMs <= 0L || createdMs < windowStart || createdMs > connectedAtMs) continue
+                        val already = synchronized(caughtUpOutboxIds) {
+                            if (caughtUpOutboxIds.contains(id)) true
+                            else {
+                                caughtUpOutboxIds.addLast(id)
+                                while (caughtUpOutboxIds.size > 200) caughtUpOutboxIds.removeFirst()
+                                false
+                            }
+                        }
+                        if (already) continue
+
+                        val meta = entry.optJSONObject("meta")
+                        val title = meta?.optString("characterName").orEmpty()
+                            .ifEmpty { meta?.optString("notifyTitle").orEmpty() }
+                            .ifEmpty { "小手机" }
+                        val sessionId = meta?.optString("sessionId").orEmpty()
+                            .ifEmpty { entry.optString("session_id") }
+                            .takeIf { it.isNotEmpty() && it != "null" }
+                        val avatar = meta?.optString("avatar").orEmpty()
+                        for (part in splitOutboxForNotification(entry.optString("raw_text"))) {
+                            val alreadyBroadcast = synchronized(recentBroadcastBodies) {
+                                recentBroadcastBodies.contains(part)
+                            }
+                            if (alreadyBroadcast) continue
+                            showMessageNotification(title, part, sessionId, avatar)
+                            synchronized(recentBroadcastBodies) {
+                                recentBroadcastBodies.addLast(part)
+                                while (recentBroadcastBodies.size > 200) recentBroadcastBodies.removeFirst()
+                            }
+                        }
+                    }
+                }
+                prefs.edit().putLong("last_catchup_at", connectedAtMs).apply()
+            }.onFailure { Log.w("PushService", "catchUpMissedOutbox failed", it) }
+        }
+    }
+
+    /** 与服务端 splitResponseForPushPreview 同口径的轻量分段，最多 6 段、每段 200 字。 */
+    private fun splitOutboxForNotification(raw: String): List<String> {
+        val cleaned = raw
+            .replace(Regex("\\[(?:状态栏|内心|状态)[:：][^\\]]*\\]"), "")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+        if (cleaned.isEmpty()) return listOf("发来一条消息")
+        return cleaned.split(Regex("\\n\\n+"))
+            .map { it.replace(Regex("\\s+"), " ").trim() }
+            .filter { it.isNotEmpty() }
+            .take(6)
+            .map { it.take(200) }
     }
 
     // ── 通知 ──
