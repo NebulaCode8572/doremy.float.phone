@@ -785,6 +785,27 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         },
     }), [appendText]);
 
+    // 用元素内联 !important 锁死两种输入状态（CSS 优先级最高，用户自定义样式盖不过）：
+    // 无字（含发完清空后）显示「+」、隐藏发送/停止按钮；有字显示绿色「发送」、隐藏「+」。
+    // 只改 display，按钮尺寸与排版完全沿用原有样式。
+    const sendBtnRef = useRef<HTMLButtonElement>(null);
+    const aiBtnRef = useRef<HTMLButtonElement>(null);
+    const hasInputText = Boolean(inputText.trim());
+    useLayoutEffect(() => {
+        sendBtnRef.current?.style.setProperty("display", hasInputText ? "inline-flex" : "none", "important");
+        const aiBtn = aiBtnRef.current;
+        if (!aiBtn) return;
+        aiBtn.style.setProperty("display", hasInputText ? "none" : "inline-flex", "important");
+        if (!hasInputText) {
+            // 同时防止自定义 CSS 用 visibility / width:0 / flex:0 把加号藏掉或挤出屏幕
+            aiBtn.style.setProperty("visibility", "visible", "important");
+            aiBtn.style.setProperty("flex", "0 0 38px", "important");
+            aiBtn.style.setProperty("width", "38px", "important");
+            aiBtn.style.setProperty("min-width", "38px", "important");
+            aiBtn.style.setProperty("height", "38px", "important");
+        }
+    }, [hasInputText]);
+
     const handleSubmit = () => {
         if (inputLocked) return;
         if (isGenerating) {
@@ -931,6 +952,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
                 </button>
                 <button
+                    ref={sendBtnRef}
                     onClick={handleSubmit}
                     onPointerDown={(e) => e.preventDefault()}
                     tabIndex={-1}
@@ -950,6 +972,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                     )}
                 </button>
                 <button
+                    ref={aiBtnRef}
                     className="ui-bare-btn text-[var(--c-text)] chat-input-ai-btn"
                     title={!inputLocked && inputText.trim() ? "发送输入框内容并触发回复" : "触发 AI 主动回复"}
                     onPointerDown={(e) => e.preventDefault()}
