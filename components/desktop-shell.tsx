@@ -2195,6 +2195,24 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     document.head.appendChild(node);
   }, [uploadedFontOverrideCSS]);
 
+  // 输入栏稳定性锁定：放在所有自定义样式之后，只锁两件事——「+」按钮常驻、
+  // 空输入框时不显示停止/发送按钮。不触碰 flex / order / gap / 尺寸，保留用户原有排版。
+  // 这样发完消息时按钮数量恒定，输入框不会被撑宽、加号也不会消失。
+  useInsertionEffect(() => {
+    const id = "ai-phone-composer-stability";
+    let node = document.getElementById(id) as HTMLStyleElement | null;
+    if (!node) {
+      node = document.createElement("style");
+      node.id = id;
+      node.setAttribute("data-source", "composer-stability");
+    }
+    node.textContent = [
+      '.chat-input-bar[data-ui="input"] .chat-input-ai-btn { display: inline-flex !important; }',
+      '.chat-input-bar[data-ui="input"][data-has-text="false"] .chat-input-send-btn { display: none !important; }',
+    ].join("\n");
+    document.head.appendChild(node);
+  }, [draftTheme.globalCustomCSS, uploadedFontOverrideCSS]);
+
   useEffect(() => {
     if (!desktopReady) return;
 
