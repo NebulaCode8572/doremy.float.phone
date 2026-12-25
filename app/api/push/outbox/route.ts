@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { getCurrentAccount } from "@/lib/server/account-auth";
 import { encodeSupabaseFilter, formatSupabaseRestError, getSupabaseServerConfig, supabaseRestFetch } from "@/lib/server/supabase-rest";
+import { encodeOutboxUserScope, getOutboxUserScope } from "@/lib/server/outbox-user-scope";
 
 type OutboxRow = {
   id: string;
@@ -47,8 +48,11 @@ export async function GET(request: Request) {
     if (!account) {
       return NextResponse.json({ ok: false, error: "未登录。" }, { status: 401 });
     }
+    // 单机模式下同时覆盖站点账号 local_user 与个人 Supabase 的 owner；
+    // 两者都是这台设备唯一主人的回传，读取口径必须与广播投递一致。
+    const userScope = encodeOutboxUserScope(getOutboxUserScope(account.id));
     const result = await supabaseRestFetch<OutboxRow[]>(
-      `push_outbox?user_id=eq.${encodeSupabaseFilter(account.id)}&consumed_at=is.null`
+      `push_outbox?user_id=in.(${userScope})&consumed_at=is.null`
       + "&select=id,session_id,trigger_key,raw_text,meta,created_at&order=created_at.asc&limit=20",
     );
     if (!result.ok) {
@@ -81,8 +85,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: "缺少 ids。" }, { status: 400 });
     }
     const idList = ids.map(id => encodeSupabaseFilter(`"${id.replace(/"/g, "")}"`)).join(",");
+    // 与 GET 使用同一身份范围，否则 owner 的条目会“读得到、确认不掉”，反复补发。
+    const userScope = encodeOutboxUserScope(getOutboxUserScope(account.id));
     const result = await supabaseRestFetch(
-      `push_outbox?user_id=eq.${encodeSupabaseFilter(account.id)}&id=in.(${idList})`,
+      `push_outbox?user_id=in.(${userScope})&id=in.(${idList})`,
       { method: "PATCH", body: JSON.stringify({ consumed_at: new Date().toISOString() }) },
     );
     if (!result.ok) {

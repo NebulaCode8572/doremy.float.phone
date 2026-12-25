@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getCurrentAccount } from "@/lib/server/account-auth";
 import { broadcastShellNotify, getOrCreateVapidConfig } from "@/lib/server/push-service";
 import { encodeSupabaseFilter, getSupabaseServerConfig, supabaseRestFetch } from "@/lib/server/supabase-rest";
+import { encodeOutboxUserScope, getOutboxUserScope } from "@/lib/server/outbox-user-scope";
 
 /**
  * 离线推送全链路自检。
@@ -75,6 +76,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: false, steps, summary: "没有账号身份，无法继续。" });
   }
   steps.push({ key: "account", label: "账号身份", status: "ok", detail: account.id });
+  // 单机模式下任务/回传箱同时属于 local_user 与 owner，统计不能只查当前站点账号。
+  const userScope = encodeOutboxUserScope(getOutboxUserScope(account.id));
 
   // ── ③ 推送订阅 ──
   const subs = await supabaseRestFetch<{ endpoint: string }[]>(
@@ -107,7 +110,7 @@ export async function GET(request: Request) {
 
   // ── ④ 离线任务表 ──
   const jobs = await supabaseRestFetch<{ trigger_key: string; kind: string; status: string; execute_at: string }[]>(
-    `push_jobs?user_id=eq.${encodeSupabaseFilter(account.id)}&select=trigger_key,kind,status,execute_at&order=execute_at.desc&limit=20`,
+    `push_jobs?user_id=in.(${userScope})&select=trigger_key,kind,status,execute_at&order=execute_at.desc&limit=20`,
   );
   if (!jobs.ok) {
     steps.push({ key: "jobs", label: "离线任务表 push_jobs", status: "fail", detail: `查询失败：${jobs.error}` });
@@ -128,7 +131,7 @@ export async function GET(request: Request) {
 
   // ── ⑤ 回传箱积压 ──
   const outbox = await supabaseRestFetch<{ id: string }[]>(
-    `push_outbox?user_id=eq.${encodeSupabaseFilter(account.id)}&consumed_at=is.null&select=id&limit=50`,
+    `push_outbox?user_id=in.(${userScope})&consumed_at=is.null&select=id&limit=50`,
   );
   if (outbox.ok) {
     steps.push({
