@@ -827,8 +827,10 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         })),
     ];
 
+    // 输入栏视觉全程固定，不随 isGenerating 切换：不再弹出「停止」按钮，
+    // 发完消息后整排图标与输入框都不会有任何变动，也就不会抖动。
     return (
-        <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input" data-has-text={inputText.trim() ? "true" : "false"} data-is-generating={isGenerating ? "true" : "false"}>
+        <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input" data-has-text={inputText.trim() ? "true" : "false"} data-is-generating="false">
             {theaterMode && (
                 <div className="chat-theater-mode-strip" role="status">
                     <span className="chat-theater-mode-icon" aria-hidden="true">
@@ -947,11 +949,8 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
                     )}
                 </button>
-                {/* 始终留在 DOM 中，仅用 display 切换显隐：生成结束时不再挂载/卸载按钮，
-                    按钮排布与样式完全保持原样，只是不再出现一帧的重新排布抖动。 */}
                 <button
                     className="ui-bare-btn text-[var(--c-text)] chat-input-ai-btn"
-                    style={isGenerating ? { display: "none" } : undefined}
                     title={!inputLocked && inputText.trim() ? "发送输入框内容并触发回复" : "触发 AI 主动回复"}
                     onPointerDown={(e) => e.preventDefault()}
                     tabIndex={-1}
