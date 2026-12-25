@@ -119,6 +119,14 @@ function uiRole(msg: ChatMessage): string {
     return msg.role;
 }
 
+// 「稍后主动联系」的进度/完成提示（如「袁朗正在稍后主动联系…」「已设置 60 分钟后主动联系」）
+// 只是工具回执，不承载状态：排期、到点生成、推送都在工具内部完成。这里只在显示层
+// 隐藏这条灰色小字，不动落库数据也不影响功能；拍一拍等其他灰条保持原样。
+const TIMED_WAKE_TOOL_NOTICE_RE = /主动联系/;
+function isHiddenTimedWakeNotice(msg: ChatMessage): boolean {
+    return msg.mediaType === "tool_notice" && TIMED_WAKE_TOOL_NOTICE_RE.test(msg.content);
+}
+
 function isChatRoomElementVisible(element: HTMLElement | null): boolean {
     if (!element || !element.isConnected) return false;
     const rect = element.getBoundingClientRect();
@@ -2249,6 +2257,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // Prevents flash of wrong scroll position, works reliably under transform: scale()
     const displayMessages = useMemo(() => {
         return [...messages, ...transientMessages]
+            // 「稍后主动联系」的灰条只在显示层隐藏；消息本身仍保留在列表与上下文里。
+            .filter(msg => !isHiddenTimedWakeNotice(msg))
             .map((msg, index) => ({ msg, index }))
             .sort((a, b) => {
                 const orderDiff = compareChatMessages(a.msg, b.msg);
