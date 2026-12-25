@@ -3118,6 +3118,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             reasoningText?: string;
             /** 流式生成场景：用户已看过内容逐段长出，落库立即放出、跳过模拟打字节奏 */
             instantReveal?: boolean;
+            /** 第一条正式消息写入前同步触发：让调用方在同一批次里撤掉流式预览，
+             *  避免「正式气泡已出现、预览还在」的重复帧导致闪一下。 */
+            onBeforePublish?: () => void;
         } & GenerationRunGuard,
     ): Promise<{ hasVisible: boolean; stateValues: StateValue[]; triggerCall?: "voice" | "video"; hasDecline?: boolean }> => {
         throwIfGenerationStopped(options);
@@ -3320,8 +3323,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             });
         };
 
+        let notifiedBeforePublish = false;
         const publishVisibleMessage = (entry: { draft: AssistantMessageDraft; afterPublish?: (message: ChatMessage) => void }): ChatMessage => {
             throwIfGenerationStopped(options);
+            if (!notifiedBeforePublish) {
+                notifiedBeforePublish = true;
+                // 与下面的 setMessages 处于同一同步调用栈，React 会合并成一次提交：
+                // 正式气泡出现的那一帧，流式预览已经同时撤掉，不会重复闪现。
+                options?.onBeforePublish?.();
+            }
             const msg = pushChatMessage(entry.draft);
             setMessages(prev => [...prev, msg]);
             dispatchVisibleNotice(msg);
@@ -4103,7 +4113,17 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         if (text.trim()) {
                             const reasoningText = pendingReasoning;
                             pendingReasoning = undefined;
-                            lastSendResult = await splitAndSaveAIMessages(text, { ...options, ...generationGuard, reasoningText, instantReveal: streamPreviewShownRef.current });
+                            const previewShown = streamPreviewShownRef.current;
+                            lastSendResult = await splitAndSaveAIMessages(text, {
+                                ...options,
+                                ...generationGuard,
+                                reasoningText,
+                                instantReveal: previewShown,
+                                // 正式气泡与预览撤除放进同一次 React 提交，避免两帧之间「两个都在」或空档闪烁。
+                                onBeforePublish: previewShown
+                                    ? () => { resetStreamPreview(); setStreamPreview(null); }
+                                    : undefined,
+                            });
                         }
                         // 正式消息已落库后再撤掉预览，避免交接时出现空档。
                         resetStreamPreview();
@@ -4131,11 +4151,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         // empty carrier message — mirroring the group-chat path above.
                         const responseBatchId = createResponseBatchId();
                         if (content.trim()) {
+                            const previewShown = streamPreviewShownRef.current;
                             await splitAndSaveAIMessages(content, {
                                 ...generationGuard,
                                 responseBatchId,
                                 reasoningText: reasoning,
-                                instantReveal: streamPreviewShownRef.current,
+                                instantReveal: previewShown,
+                                onBeforePublish: previewShown
+                                    ? () => { resetStreamPreview(); setStreamPreview(null); }
+                                    : undefined,
                             });
                         }
                         if (!isCurrentGeneration()) return;
