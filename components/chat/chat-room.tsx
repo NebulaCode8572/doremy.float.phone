@@ -2432,7 +2432,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     img.addEventListener("error", onDone, { once: true });
                 }
             }
-        } else if (displayMessages.length > prevMsgCountRef.current && el) {
+        } else if (el && (displayMessages.length > prevMsgCountRef.current || performance.now() - handoffAtRef.current < 250)) {
+            // 预览撤除 + 正式气泡落库的交接帧只在这里同步贴底一次；
+            // 后续 rAF 跟随会在 250ms 内跳过，避免二次贴底造成回弹抖动。
+            handoffAtRef.current = 0;
             el.scrollTop = el.scrollHeight;
         }
         prevMsgCountRef.current = displayMessages.length;
@@ -2447,6 +2450,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // 流式预览增量更新时跟随滚动到底：仅在用户本来就停在底部附近时跟随，
     // 用户上翻历史/查看旧消息时绝不拽回底部（否则长回复生成中根本无法阅读）。
     const isNearBottomRef = useRef(true);
+    // 预览 → 正式气泡交接的那一帧：只保留一次同步贴底，避免原生滚动锚点、
+    // rAF 跟随、ResizeObserver 三路贴底互相拉扯，造成「气泡出来抖一下」。
+    const handoffAtRef = useRef(0);
     useEffect(() => {
         const el = scrollRef.current;
         if (!el) return;
@@ -2463,10 +2469,19 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         if (streamFollowRef.current) return;
         streamFollowRef.current = window.requestAnimationFrame(() => {
             streamFollowRef.current = 0;
+            // 交接帧由 displayMessages 的同步贴底负责，跳过 rAF 二次贴底
+            if (performance.now() - handoffAtRef.current < 250) return;
             if (!isNearBottomRef.current) return;
             const el = scrollRef.current;
             if (el) el.scrollTop = el.scrollHeight;
         });
+    }, []);
+    const markPreviewHandoff = useCallback(() => {
+        handoffAtRef.current = performance.now();
+        if (streamFollowRef.current) {
+            window.cancelAnimationFrame(streamFollowRef.current);
+            streamFollowRef.current = 0;
+        }
     }, []);
     useLayoutEffect(() => {
         if (!streamPreview && !offlineStreamPreview) return;
@@ -4237,7 +4252,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                 instantReveal: previewShown,
                                 // 正式气泡与预览撤除放进同一次 React 提交，避免两帧之间「两个都在」或空档闪烁。
                                 onBeforePublish: previewShown
-                                    ? () => { resetStreamPreview(); setStreamPreview(null); }
+                                    ? () => { markPreviewHandoff(); resetStreamPreview(); setStreamPreview(null); }
                                     : undefined,
                             });
                         }
@@ -4274,7 +4289,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                 reasoningText: reasoning,
                                 instantReveal: previewShown,
                                 onBeforePublish: previewShown
-                                    ? () => { resetStreamPreview(); setStreamPreview(null); }
+                                    ? () => { markPreviewHandoff(); resetStreamPreview(); setStreamPreview(null); }
                                     : undefined,
                             });
                         }
@@ -7029,6 +7044,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         key: string,
                         senderAvatar?: string | null,
                         senderName?: string,
+                        isConsecutive = false,
                     ) => {
                         if (seg.kind === "poke") {
                             // 拍一拍灰条与正式消息同一结构（chat-msg-wrapper[data-role=system] + chat-sys-msg），
@@ -7046,7 +7062,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         const barCount = seg.kind === "audio" ? Math.min(Math.max(4, Math.round(seg.duration / 2)), 9) : 0;
                         const barCenter = (barCount - 1) / 2;
                         return (
-                            <div key={key} className="chat-msg-wrapper" data-role="assistant">
+                            <div
+                                key={key}
+                                className="chat-msg-wrapper"
+                                data-role="assistant"
+                                // 与正式气泡的 data-consecutive 保持一致：自定义 CSS 若启用了
+                                // 连续消息收紧间距/隐藏头像，预览期就同步生效，落库交接不再突变抖动。
+                                {...(isConsecutive ? { "data-consecutive": "" } : {})}
+                            >
                                 <div className="chat-msg-avatar flex flex-col items-center gap-1 shrink-0">
                                     <div className="w-[40px] h-[40px] rounded-[20px] bg-[var(--c-input)] overflow-hidden">
                                         {senderAvatar ? <img src={senderAvatar} className="w-full h-full object-cover" alt="" /> : <ChatFallbackAvatar />}
@@ -7091,10 +7114,22 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                 ? streamPreview.parts.flatMap((part, i) => {
                                     const senderChar = groupCharMap.get(part.characterId) || character;
                                     return part.segments.map((seg, j) =>
-                                        renderPreviewBubble(seg, `stream-${part.characterId}-${i}-${j}`, senderChar?.avatar, part.characterName));
+                                        renderPreviewBubble(
+                                            seg,
+                                            `stream-${part.characterId}-${i}-${j}`,
+                                            senderChar?.avatar,
+                                            part.characterName,
+                                            j > 0 && seg.kind !== "poke" && part.segments[j - 1]?.kind !== "poke",
+                                        ));
                                 })
                                 : streamPreview.segments?.map((seg, j) =>
-                                    renderPreviewBubble(seg, `stream-seg-${j}`, character?.avatar))}
+                                    renderPreviewBubble(
+                                        seg,
+                                        `stream-seg-${j}`,
+                                        character?.avatar,
+                                        undefined,
+                                        j > 0 && seg.kind !== "poke" && streamPreview.segments?.[j - 1]?.kind !== "poke",
+                                    ))}
                         </div>
                     );
                 })()}
