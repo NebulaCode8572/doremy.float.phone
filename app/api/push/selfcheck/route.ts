@@ -154,6 +154,49 @@ export async function GET(request: Request) {
     });
   }
 
+  // ── ④c 近 24 小时生成失败 ──
+  // 「任务到点了、cron 也派发了，但云函数里 LLM 报错」同样是收不到主动消息，
+  // 且 cron 活性检查（只看 pending 逾期）完全看不到，必须单独报出来。
+  const failSince = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const recentFailed = await supabaseRestFetch<{ trigger_key: string; result_note: string | null }[]>(
+    `push_jobs?user_id=in.(${userScope})&status=eq.failed&execute_at=gte.${encodeSupabaseFilter(failSince)}&select=trigger_key,result_note&limit=5`,
+  );
+  if (recentFailed.ok) {
+    const firstNote = (recentFailed.data[0]?.result_note || "").slice(0, 140);
+    steps.push({
+      key: "recentFailed",
+      label: "近 24 小时生成失败",
+      status: recentFailed.data.length > 0 ? "fail" : "ok",
+      detail: recentFailed.data.length === 0
+        ? "没有失败任务。"
+        : `${recentFailed.data.length} 条任务到点后生成失败：${firstNote || "无错误详情"}`,
+      hint: recentFailed.data.length > 0
+        ? "常见原因是模型接口额度/密钥失效或返回空内容；点开 push_jobs 的 result_note 看完整报错。"
+        : undefined,
+    });
+  }
+
+  // ── ④d 最近投递结果 ──
+  // 生成成功、outbox 也写了，但广播/Web Push 报错时 result_note 会带 errors:。
+  // 这时聊天里可能有消息、通知却没弹，属于「打开 App 才看到」的同类根因。
+  const recentDone = await supabaseRestFetch<{ result_note: string | null }[]>(
+    `push_jobs?user_id=in.(${userScope})&status=eq.done&select=result_note&order=execute_at.desc&limit=10`,
+  );
+  if (recentDone.ok) {
+    const errored = recentDone.data.filter(row => /errors:/.test(row.result_note || ""));
+    steps.push({
+      key: "delivery",
+      label: "最近投递结果",
+      status: errored.length > 0 ? "fail" : "ok",
+      detail: errored.length === 0
+        ? `最近 ${recentDone.data.length} 条已完成任务投递正常。`
+        : `最近 ${recentDone.data.length} 条里有 ${errored.length} 条投递报错：${(errored[0].result_note || "").slice(0, 140)}`,
+      hint: errored.length > 0
+        ? "检查 Supabase Realtime 广播与 Web Push 订阅；若长期报错，在「设置 → 云服务部署」重新部署一次个人云。"
+        : undefined,
+    });
+  }
+
   // ── ⑤ 回传箱积压 ──
   const outbox = await supabaseRestFetch<{ id: string }[]>(
     `push_outbox?user_id=in.(${userScope})&consumed_at=is.null&select=id&limit=50`,
