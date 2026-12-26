@@ -129,6 +129,18 @@ const AUDIO_DIRECTIVE_RE = /\[语音条\s*[：:]\s*([^\]\r\n]+)\]/g;
 const AUDIO_TOKEN_RE = /\x02AUDIO(\d+)\x02/g;
 const POKE_DIRECTIVE_RE = /\[([^\]\r\n]{1,20})拍了拍([^\]\r\n]{1,80})\]/g;
 const POKE_TOKEN_RE = /\x02POKE(\d+)\x02/g;
+// 与 rich-message-parser.parseAIResponse 完全同款：角色偶尔把拍一拍和对白写进同一个
+// 方括号，预览侧必须先拆成「灰条 + 对白」，否则预览是一条巨型灰条、落库变两条气泡，
+// 交接时会突然从中间跳出一条消息。
+const POKE_WITH_DIALOGUE_RE = /\[([^\]\n]{1,20})拍了拍([^\]\n]{1,80})\]/g;
+function splitPokeDialogue(text: string): string {
+    return text.replace(POKE_WITH_DIALOGUE_RE, (match, sender: string, rest: string) => {
+        const withDialogue = rest.match(/^(.+?)\s*说\s*[：:]?\s*(.+)$/)
+            || rest.match(/^(\S+)\s+(.+)$/);
+        if (!withDialogue) return match;
+        return `[${sender.trim()}拍了拍${withDialogue[1].trim()}]\n${withDialogue[2].trim()}`;
+    });
+}
 
 /** 把净化后的单行展开为一条或多条预览气泡，保留语音条与拍一拍在原行中的位置。 */
 function expandPreviewSegments(
@@ -184,7 +196,7 @@ export function computeStreamPreviewSegments(
     // 让它们作为独立气泡按原顺序进入预览队列；不完整的协议仍由 cleanStreamText 隐去。
     const audioDirectives: string[] = [];
     const pokeDirectives: Array<{ sender: string; target: string }> = [];
-    const guardedRaw = raw
+    const guardedRaw = splitPokeDialogue(raw)
         .replace(AUDIO_DIRECTIVE_RE, (_match, label: string) => {
             const index = audioDirectives.push(label.trim()) - 1;
             return `\x02AUDIO${index}\x02`;

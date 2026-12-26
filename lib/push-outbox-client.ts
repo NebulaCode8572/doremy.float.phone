@@ -145,7 +145,12 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
                                         createdAt: bridgeMeta.screenChatAssistantAt,
                                     },
                                 );
-                                if (hasVisible && newCount < 10) scheduleFollowUp(replySessionId, newCount, stateValues);
+                                // 与普通 outbox 分支同口径：只有刚生成的消息才可能重新排追问，
+                                // 补拉几小时/几天前的 bridge 主动消息时绝不能触发旧的焦虑追问/离线兜底。
+                                const bridgeEntryAgeMs = Date.now() - Date.parse(entry.created_at);
+                                if (hasVisible && newCount < 10 && Number.isFinite(bridgeEntryAgeMs) && bridgeEntryAgeMs < 10 * 60 * 1000) {
+                                    scheduleFollowUp(replySessionId, newCount, stateValues);
+                                }
                             }
                             if (bridgeMeta.screenChat === true) reindexSessionMessageOrdersByTime(replySessionId);
                         }

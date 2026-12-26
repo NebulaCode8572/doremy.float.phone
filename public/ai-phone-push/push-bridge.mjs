@@ -133,9 +133,16 @@ const SHORTCUT_VISION_OFF_NOTE = "（系统记录：未配置或未启用图像�
 
 const BRIDGE_EVENT_SENTINEL = "BRIDGE_EVENT_TEXT";
 
+// 与 lib/api-helpers.ts · stripHallucinatedTimestamps 同款
 function stripHallucinatedTimestamps(text: string): string {
+  const datePart = String.raw`\d{4}(?:-|\/|年)\d{1,2}(?:-|\/|月)\d{1,2}日?|\d{2}(?:-|\/)\d{2}(?:-|\/)\d{2,4}`;
+  const timePart = String.raw`(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?`;
+  const dayPrefix = String.raw`(?:今天|今日|昨天|昨日|明天|明日)?\s*`;
   return text
-    .replace(/[（(]\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?(?:\s+[^)）]*)?[)）]\s*/g, "")
+    .replace(new RegExp(String.raw`[（(\[【]\s*${dayPrefix}(?:(?:${datePart})${timePart}|\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?)(?:(?:[^()）)\]】\r\n])|(?:\([^)\r\n]*\)))*[)）\]】]\s*`, "g"), "")
+    .replace(new RegExp(String.raw`[（(\[【]\s*${dayPrefix}(?:(?:${datePart})${timePart}|\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?)\s*`, "g"), "")
+    .replace(new RegExp(String.raw`^[ \t]*${dayPrefix}(?:(?:${datePart})${timePart}|(?:今天|今日|昨天|昨日|明天|明日)\s*\d{1,2}:\d{2}(?::\d{2})?)(?:[ \t]+|(?=\r?\n|$))`, "gm"), "")
+    .replace(/^[ \t]*\d{1,2}:\d{2}(?::\d{2})?[ \t]*(?=\r?\n|$)/gm, "")
     .replace(/\(system\s*time\s*[:：][^)]*\)\s*/gi, "");
 }
 

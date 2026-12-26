@@ -1221,13 +1221,19 @@ function extractOpenAiCompatibleText(data) {
 }
 
 // 时间戳剥离必须与小手机同款（lib/api-helpers.ts · stripHallucinatedTimestamps）：
-// 括号内以完整日期时间开头的一律剥掉，兼容带秒、带时区/星期尾巴与全角括号。
-// 旧版只认半角、不带尾巴的 (YYYY-MM-DD HH:MM)，而运行包烘焙的历史时间戳在
-// 角色时区与系统时区不同时带时区名，模型照抄后一条都拦不住。
+// 括号内以完整日期时间开头的一律剥掉，兼容带秒、带时区/星期尾巴与全角括号；
+// 另覆盖未闭合括号时间戳、行首裸日期与独占一行的纯时间标记，
+// 避免模型输出时间戳后截断时把 (2026-12-26 22:53 直接漏进聊天正文。
 export function cleanReplyText(text) {
+  const datePart = String.raw`\d{4}(?:-|\/|年)\d{1,2}(?:-|\/|月)\d{1,2}日?|\d{2}(?:-|\/)\d{2}(?:-|\/)\d{2,4}`;
+  const timePart = String.raw`(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?`;
+  const dayPrefix = String.raw`(?:今天|今日|昨天|昨日|明天|明日)?\s*`;
   return String(text || "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .replace(/[（(]\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?(?:\s+[^)）]*)?[)）]\s*/g, "")
+    .replace(new RegExp(String.raw`[（(\[【]\s*${dayPrefix}(?:(?:${datePart})${timePart}|\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?)(?:(?:[^()）)\]】\r\n])|(?:\([^)\r\n]*\)))*[)）\]】]\s*`, "g"), "")
+    .replace(new RegExp(String.raw`[（(\[【]\s*${dayPrefix}(?:(?:${datePart})${timePart}|\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?)\s*`, "g"), "")
+    .replace(new RegExp(String.raw`^[ \t]*${dayPrefix}(?:(?:${datePart})${timePart}|(?:今天|今日|昨天|昨日|明天|明日)\s*\d{1,2}:\d{2}(?::\d{2})?)(?:[ \t]+|(?=\r?\n|$))`, "gm"), "")
+    .replace(/^[ \t]*\d{1,2}:\d{2}(?::\d{2})?[ \t]*(?=\r?\n|$)/gm, "")
     .replace(/\(system\s*time\s*[:：][^)]*\)\s*/gi, "")
     .trim();
 }

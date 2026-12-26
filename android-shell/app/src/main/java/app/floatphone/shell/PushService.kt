@@ -364,11 +364,15 @@ class PushService : Service() {
                     .header("Accept", "application/json")
                 // 空 Cookie 头可能被服务端/WAF 拒绝，为空时干脆不带这个头。
                 if (cookie.isNotEmpty()) builder.header("Cookie", cookie)
+                // 只有成功拉取且未被单批 20 条上限截断时才推进水位；否则保留旧水位，
+                // 下次重连继续补扫（caughtUpOutboxIds 挡住已弹条目），避免漏通知。
+                var canAdvanceWatermark = false
                 client.newCall(builder.build()).execute().use { response ->
                     if (!response.isSuccessful) return@use
                     val json = JSONObject(response.body?.string().orEmpty())
                     if (!json.optBoolean("ok")) return@use
                     val entries = json.optJSONArray("entries") ?: return@use
+                    canAdvanceWatermark = entries.length() < 20
                     for (i in 0 until entries.length()) {
                         if (stopped) return@use
                         val entry = entries.optJSONObject(i) ?: continue
@@ -411,7 +415,9 @@ class PushService : Service() {
                         }
                     }
                 }
-                prefs.edit().putLong("last_catchup_at", connectedAtMs).apply()
+                if (canAdvanceWatermark) {
+                    prefs.edit().putLong("last_catchup_at", connectedAtMs).apply()
+                }
             }.onFailure { Log.w("PushService", "catchUpMissedOutbox failed", it) }
         }
     }
