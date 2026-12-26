@@ -6318,11 +6318,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         {visibleOfflineTurns.map((turn, turnIdx) => {
                             const offlineDisplay = offlineDisplayByTurnId.get(turn.id) ?? getOfflineDisplayText(turn);
                             const assistantHasHtmlPreview = hasOfflineHtmlPreview(offlineDisplay.assistantContent);
-                            const prevTime = turnIdx > 0 ? visibleOfflineTurns[turnIdx - 1].createdAt : null;
-                            const showTime = !prevTime || shouldShowTimestamp(turn.createdAt, prevTime);
                             return (
                             <Fragment key={turn.id}>
-                            {showTime && <div className="chat-offline-time">{formatChatUiTime(turn.createdAt)}</div>}
+                            {/* 系统时间戳灰条统一关闭，避免流式/落库过程中从聊天中间冒出 */}
                             <div className="chat-offline-turn">
                                 <div className="chat-offline-entry" data-role="user" style={offlineDisplay.userContent.trim() ? undefined : { display: "none" }}>
                                     {/* 头像占位：默认 display:none（见 chat.css），供自定义 CSS 显示 */}
@@ -6676,13 +6674,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
                     return (
                         <div key={msg.id} className="flex flex-col gap-4" {...(hiddenEmpty ? { style: { display: "none" } } : {})} {...(isEmptyBubble && renderMsg.reasoningText && !showTime ? { "data-reasoning-only": "" } : {})}>
-                            {showTime && (
-                                <div className="flex justify-center w-full">
-                                    <span className="chat-sys-msg py-[2px] px-2 rounded select-none">
-                                        {formatChatUiTime(msg.createdAt)}
-                                    </span>
-                                </div>
-                            )}
+                            {/* 系统时间戳灰条已关闭：它依附在落库消息上，流式期间才随新消息插入，
+                                无法保证「先弹时间戳再流式」，反而会从聊天中间冒出来。
+                                showTime 仍保留给 isConsecutive / data-reasoning-only 判定，气泡连排样式不变。
+                                拍一拍等系统灰条（chat-sys-msg）不受影响。 */}
                             {/* 思维链触发条（Claude app 风格）：点击打开底部弹窗 */}
                             {renderMsg.reasoningText && msg.role !== "user" && uiRole(msg) !== "system" && (
                                 <div className="chat-msg-wrapper" data-role={uiRole(msg)} data-reasoning-row="" style={{ marginBottom: -8 }}>
