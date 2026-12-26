@@ -343,6 +343,12 @@ select cron.unschedule(jobid)
 -- 每分钟扫描一次到期任务。任务到点后最晚 60 秒被派发，对离线兜底推送足够；
 -- 相比 10 秒一扫，cron.job_run_details 日志量降到 1/6，数据库更省。
 -- bridge_scan（现实桥收件箱扫描）派给 push-bridge，其余派给 push-generate。
+--
+-- ⚠️ 执行本段前必须把下面两处 __PROJECT_REF__ 全部替换成真实项目 ref！
+-- 残留占位符时 cron 仍显示「执行成功」、但 net._http_response 全是 DNS 解析失败，
+-- push_jobs 会永远停在 pending，表现就是「到点了却不发主动消息」。
+-- 已在线上跑着的库可直接用：
+--   select cron.alter_job(job_id => 6, command := replace(command, '__PROJECT_REF__', '<真实项目ref>'));
 select cron.schedule('ai-phone-personal-push-jobs-scan', '* * * * *', $CRON$
   update public.push_jobs
      set status = 'pending', updated_at = now()

@@ -129,6 +129,31 @@ export async function GET(request: Request) {
     });
   }
 
+  // ── ④b 定时扫描器活性 ──
+  // 只建任务、不派发，症状和「收不到主动消息」完全一样。到点超过 5 分钟仍 pending
+  // 就说明 pg_cron 的扫描器没把请求送到 Cloud 函数（最常见是 URL 里残留
+  // __PROJECT_REF__ 占位符，每分钟 DNS 解析失败），必须显式报出来。
+  const overdueCutoff = new Date(Date.now() - 5 * 60_000).toISOString();
+  const overdue = await supabaseRestFetch<{ trigger_key: string; execute_at: string }[]>(
+    `push_jobs?user_id=in.(${userScope})&status=eq.pending&execute_at=lt.${encodeSupabaseFilter(overdueCutoff)}&select=trigger_key,execute_at&limit=5`,
+  );
+  if (overdue.ok && overdue.data.length > 0) {
+    steps.push({
+      key: "cron",
+      label: "服务端定时扫描器",
+      status: "fail",
+      detail: `有 ${overdue.data.length} 条任务到点超过 5 分钟仍是 pending，服务端没有派发。`,
+      hint: "在 Supabase SQL Editor 检查 cron.job 中 ai-phone-personal-push-jobs-scan 的 URL：__PROJECT_REF__ 必须替换成真实项目 ref，否则每分钟 DNS 解析失败。",
+    });
+  } else if (overdue.ok) {
+    steps.push({
+      key: "cron",
+      label: "服务端定时扫描器",
+      status: "ok",
+      detail: "没有逾期未派发的任务。",
+    });
+  }
+
   // ── ⑤ 回传箱积压 ──
   const outbox = await supabaseRestFetch<{ id: string }[]>(
     `push_outbox?user_id=in.(${userScope})&consumed_at=is.null&select=id&limit=50`,

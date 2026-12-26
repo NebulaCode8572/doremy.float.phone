@@ -21,13 +21,21 @@ import { describeScheduledJobs, type ScheduledJobRow } from "@/lib/push-schedule
 import { loadProactiveMessageSettings, saveProactiveMessageSettings, type ProactiveMessageSettings } from "@/lib/proactive-message-settings";
 
 /** 触发时刻：绝对时间 + 相对剩余，两者都要——前者用来对表，后者用来判断急不急。 */
-function fmtWhen(atMs: number): string {
+function fmtWhen(atMs: number, status?: string): string {
     if (!atMs) return "时间未知";
     const d = new Date(atMs);
     const p2 = (n: number) => String(n).padStart(2, "0");
     const clock = `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
     const diffMin = Math.round((atMs - Date.now()) / 60000);
-    if (diffMin <= 0) return `${clock} · 已到点（正在执行）`;
+    if (status === "running") return `${clock} · 执行中`;
+    if (diffMin <= 0) {
+        // 到点但未领取 ≠ 正在执行：扫描器故障或刚派发排队时都会停在这里，
+        // 把「已逾期」如实写出来，避免误以为云端已经在处理。
+        const overdue = Math.max(1, Math.round((Date.now() - atMs) / 60000));
+        return overdue > 10
+            ? `${clock} · 已到点（待执行，逾期 ${overdue} 分钟）`
+            : `${clock} · 已到点（待执行）`;
+    }
     if (diffMin < 60) return `${clock} · 约 ${diffMin} 分钟后`;
     return `${clock} · 约 ${Math.round(diffMin / 60)} 小时后`;
 }
@@ -213,8 +221,7 @@ export function PushSchedulePanel() {
                                 </span>
                                 <span className="flex items-center gap-1 text-[calc(11px*var(--app-text-scale,1))] text-gray-500">
                                     <Clock size={11} strokeWidth={2} />
-                                    {fmtWhen(row.executeAtMs)}
-                                    {row.status === "running" && " · 执行中"}
+                                    {fmtWhen(row.executeAtMs, row.status)}
                                 </span>
                             </div>
                             {!row.system && (
