@@ -1013,6 +1013,10 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                     onPointerDown={(e) => e.preventDefault()}
                     tabIndex={-1}
                     onClick={() => {
+                        // Android/WebView 收起键盘时往往只隐藏软键盘、不 blur 输入框；
+                        // 按钮上的 onPointerDown preventDefault 又阻止了焦点自然转移，
+                        // 于是触发 AI 回复引起重排时，焦点仍在 textarea，键盘会被重新拉起。
+                        textareaRef.current?.blur();
                         const trimmed = inputText.trim();
                         // 输入框已有文字：发送输入框内容并立即触发模型回复（一次按键完成），
                         // 避免「打完字却忘记发送」；没文字时才只触发 AI 主动回复
@@ -4001,6 +4005,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     };
 
     const triggerAIResponse = async () => {
+        // 兜底：任何路径触发 AI 回复前都让聊天输入框失焦，避免 Android WebView
+        // 因输入框仍持有焦点，在回复开始引起重排时把软键盘重新弹起。
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active.matches(".chat-input-textarea") && wrapperRef.current?.contains(active)) {
+            active.blur();
+        }
         if (isGeneratingRef.current) {
             if (activeGenerationRuns.has(session.id)) return;
             // 上一轮被外部取消/顶替后收尾提前返回过，标记已是陈旧状态：复位后继续本次请求
