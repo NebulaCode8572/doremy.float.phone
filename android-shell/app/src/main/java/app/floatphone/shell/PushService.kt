@@ -107,6 +107,16 @@ class PushService : Service() {
         createChannels()
         startForeground(NOTIF_FG_ID, buildKeepAliveNotification("等待连接…"))
         thread(name = "shell-push-loop") { connectionLoop() }
+        // Realtime broadcast 是「发完即忘」：手机休眠/网络切换时连接可能还显示已连上，
+        // 但广播已经丢了，只有等下次重连才会补扫。再加一层周期性补扫兜底，
+        // 每 3 分钟从回传箱补弹漏掉的通知，不必等用户打开 App 才看到消息。
+        thread(name = "shell-push-periodic-catchup") {
+            while (!stopped) {
+                sleepSec(180)
+                if (stopped) break
+                catchUpMissedOutbox()
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -224,6 +234,8 @@ class PushService : Service() {
             "/realtime/v1/websocket?apikey=${config.anonKey}&vsn=1.0.0"
         val topic = "realtime:shellpush:${config.userId}"
         val lock = Object()
+        val openedAtMs = System.currentTimeMillis()
+        val lastServerMsgAt = java.util.concurrent.atomic.AtomicLong(openedAtMs)
         var normal = false
         var done = false
 
@@ -248,6 +260,12 @@ class PushService : Service() {
                     while (!done && !stopped) {
                         sleepSec(25)
                         if (done || stopped) break
+                        // 连接假死（心跳发出去但服务端 90 秒没有任何回执/消息）时主动断开，
+                        // 让外层退避重连并重跑 catchUpMissedOutbox；否则会把广播静默丢掉。
+                        if (System.currentTimeMillis() - lastServerMsgAt.get() > 90_000L) {
+                            webSocket.close(1001, "heartbeat stalled")
+                            break
+                        }
                         runCatching {
                             webSocket.send(
                                 JSONObject()
@@ -263,6 +281,7 @@ class PushService : Service() {
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                lastServerMsgAt.set(System.currentTimeMillis())
                 runCatching {
                     val msg = JSONObject(text)
                     // Supabase Realtime 的 phx_join 成功回执才代表频道真正订阅成功；
@@ -275,7 +294,7 @@ class PushService : Service() {
                             // 服务端生成的消息只会落在 push_outbox，广播直接丢弃。
                             // 每次频道订阅成功主动补一次回传箱，把断线期间漏掉的消息补弹通知；
                             // 不标记 consumed，App 打开时照常合并进聊天记录。
-                            catchUpMissedOutbox()
+                            catchUpMissedOutbox(openedAtMs)
                         } else {
                             val reason = reply?.optJSONObject("response")?.optString("reason").orEmpty()
                             updateKeepAlive(if (reason.isNotEmpty()) "频道订阅失败：$reason" else "频道订阅失败，稍后重试")
@@ -348,11 +367,11 @@ class PushService : Service() {
     }
 
     // ── 断线补发：Realtime broadcast 不排队，重连后从回传箱补弹漏掉的通知 ──
-    private fun catchUpMissedOutbox() {
+    private fun catchUpMissedOutbox(nowMs: Long = System.currentTimeMillis()) {
         thread(name = "shell-push-catchup") {
             runCatching {
                 val prefs = getSharedPreferences("shell_push_catchup", Context.MODE_PRIVATE)
-                val connectedAtMs = System.currentTimeMillis()
+                val connectedAtMs = nowMs
                 val storedAt = prefs.getLong("last_catchup_at", 0L)
                 // 首次安装只补最近 24 小时，避免把更早的历史消息一口气全弹出来；
                 // 之后只补「上次补发之后、本次重连之前」这一段，进程重启也不会重播。
