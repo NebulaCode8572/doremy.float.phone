@@ -217,11 +217,23 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
                     }
 
                     const armAtMs = typeof meta.armAt === "string" ? Date.parse(meta.armAt) : NaN;
-                    if (Number.isFinite(armAtMs) && existingMessages.some(m => {
-                        if (m.role !== "assistant") return false;
-                        const createdMs = Date.parse(m.createdAt);
-                        return createdMs > armAtMs && createdMs < passStartMs;
-                    })) {
+                    const entryAgeMs = Date.now() - Date.parse(entry.created_at);
+                    // armAt 去重只适用于「在线回复兜底 / 快捷指令续接」：它们的 armAt 是挂单时刻，
+                    // 挂单后本地已有 assistant 回复就说明在线已回、离线这份该丢。
+                    // 而定时主动联系、每日闹钟、冷场重连、主动来电等 armAt 是「计划触发时刻」，
+                    // 用户在这之后继续聊天产生的任意 assistant 消息都与那条定时消息无关；
+                    // 旧逻辑不加区分地拿它去重，把积压补发的消息全吞掉——通知弹了、聊天里却没有。
+                    const isOnlineBailout = Boolean(entry.trigger_key && (
+                        entry.trigger_key.startsWith("reply:") || entry.trigger_key.startsWith("shortcut:")
+                    ));
+                    if (isOnlineBailout
+                        && Number.isFinite(entryAgeMs) && entryAgeMs < 10 * 60 * 1000
+                        && Number.isFinite(armAtMs)
+                        && existingMessages.some(m => {
+                            if (m.role !== "assistant") return false;
+                            const createdMs = Date.parse(m.createdAt);
+                            return createdMs > armAtMs && createdMs < passStartMs;
+                        })) {
                         clearTimedWakeIfHandled(entry.trigger_key);
                         clearProactiveCallIfHandled(entry.trigger_key);
                         consumedIds.push(entry.id);
@@ -266,7 +278,6 @@ export async function consumeServerOutbox(options?: { silent?: boolean; force?: 
                         },
                     );
                     // 只有刚生成的消息才可能重新排追问；补拉历史消息不再触发旧的焦虑追问/离线兜底。
-                    const entryAgeMs = Date.now() - Date.parse(entry.created_at);
                     if (hasVisible && newCount < 10 && Number.isFinite(entryAgeMs) && entryAgeMs < 10 * 60 * 1000) {
                         scheduleFollowUp(sessionId, newCount, stateValues);
                     }
