@@ -464,7 +464,9 @@ function cancelOfflineGenerationRun(sessionId: string): boolean {
 
 // ── Rich media reprocessing on mount ──────────────────────────
 
-const TIME_GAP = 1 * 60 * 1000;
+// 时间分隔灰条间隔：沿用微信 5 分钟习惯。原先 1 分钟太敏感，
+// 流式回复一跨分钟，灰条就会像「从聊天中间冒出来」一样插在消息上方。
+const TIME_GAP = 5 * 60 * 1000;
 
 /** 流式预览里「新气泡」之间的间隔，模拟人连续发微信消息的自然节奏。
  *  每条气泡等整段话定型后一次性完整出现，不提前露出半句话、也不做逐字回放。

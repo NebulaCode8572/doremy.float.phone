@@ -337,6 +337,10 @@ export function stripHallucinatedTimestamps(text: string): string {
         // 括号时间标记：连字符、斜杠、中文年月日、2 位年份、纯 HH:mm 都兼容；日期后时间可选。
         // 允许日期后附带星期、时区说明；时区偶尔会被模型写成括号（UTC+2），需跳过内层括号再匹配外层。
         .replace(new RegExp(String.raw`[（(\[【]\s*${dayPrefix}(?:(?:${datePart})${timePart}|\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?)(?:(?:[^()）)\]】])|(?:\([^)]*\)))*[)）\]】]\s*`, "g"), "")
+        // 未闭合的括号时间标签：模型漏写右括号或输出在时间戳处被截断时，
+        // 上一条规则匹配不到，时间戳会原样漏进正文（用户实报「(2026-12-26 22:53) 就停」）。
+        // 这里只删时间标签本身，保留之后的正常正文。
+        .replace(new RegExp(String.raw`[（(\[【]\s*${dayPrefix}(?:(?:${datePart})${timePart}|\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?)\s*`, "g"), "")
         // 行首裸日期/「今天 HH:mm」时间标签：只删行首且后面是空白或行尾的，不删正文里正常提到的日期。
         .replace(new RegExp(String.raw`^[ \t]*${dayPrefix}(?:(?:${datePart})${timePart}|(?:今天|今日|昨天|昨日|明天|明日)\s*\d{1,2}:\d{2}(?::\d{2})?)(?:[ \t]+|(?=\r?\n|$))`, "gm"), "")
         // 独占一行的纯时间标记。
