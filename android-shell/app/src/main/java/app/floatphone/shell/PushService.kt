@@ -88,6 +88,17 @@ class PushService : Service() {
         .readTimeout(5, TimeUnit.SECONDS)
         .build()
 
+    /**
+     * 回传箱补扫专用：外层长连接 client 的 readTimeout=0（WebSocket 需要），
+     * 拿它发普通 HTTP 请求时，休眠/网络切换造成的半开连接会让补扫线程永久卡死，
+     * 之后周期性补扫再也不会执行。补扫必须带总超时，失败了下次再扫。
+     */
+    private val outboxClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
+        .build()
+
     private var socket: WebSocket? = null
     private var stopped = false
     private var msgSeq = 2
@@ -369,7 +380,12 @@ class PushService : Service() {
     // ── 断线补发：Realtime broadcast 不排队，重连后从回传箱补弹漏掉的通知 ──
     private fun catchUpMissedOutbox(nowMs: Long = System.currentTimeMillis()) {
         thread(name = "shell-push-catchup") {
+            // 休眠刚醒时 CPU 可能很快又被冻结，拿一把短时 WakeLock 保住这次补扫，
+            // 确保请求发出去、通知弹出来之后再释放（25s 超时兜底防漏放）。
+            val wakeLock = getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FloatShell:outboxCatchup")
             runCatching {
+                wakeLock?.acquire(25_000L)
                 val prefs = getSharedPreferences("shell_push_catchup", Context.MODE_PRIVATE)
                 val connectedAtMs = nowMs
                 val storedAt = prefs.getLong("last_catchup_at", 0L)
@@ -386,7 +402,7 @@ class PushService : Service() {
                 // 只有成功拉取且未被单批 20 条上限截断时才推进水位；否则保留旧水位，
                 // 下次重连继续补扫（caughtUpOutboxIds 挡住已弹条目），避免漏通知。
                 var canAdvanceWatermark = false
-                client.newCall(builder.build()).execute().use { response ->
+                outboxClient.newCall(builder.build()).execute().use { response ->
                     if (!response.isSuccessful) return@use
                     val json = JSONObject(response.body?.string().orEmpty())
                     if (!json.optBoolean("ok")) return@use
@@ -407,7 +423,7 @@ class PushService : Service() {
                             if (caughtUpOutboxIds.contains(id)) true
                             else {
                                 caughtUpOutboxIds.addLast(id)
-                                while (caughtUpOutboxIds.size > 200) caughtUpOutboxIds.removeFirst()
+                                while (caughtUpOutboxIds.size > 500) caughtUpOutboxIds.removeFirst()
                                 false
                             }
                         }
@@ -429,7 +445,7 @@ class PushService : Service() {
                             showMessageNotification(title, part, sessionId, avatar)
                             synchronized(recentBroadcastBodies) {
                                 recentBroadcastBodies.addLast(part)
-                                while (recentBroadcastBodies.size > 200) recentBroadcastBodies.removeFirst()
+                                while (recentBroadcastBodies.size > 500) recentBroadcastBodies.removeFirst()
                             }
                         }
                     }
@@ -438,6 +454,9 @@ class PushService : Service() {
                     prefs.edit().putLong("last_catchup_at", connectedAtMs).apply()
                 }
             }.onFailure { Log.w("PushService", "catchUpMissedOutbox failed", it) }
+                .also {
+                    runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
+                }
         }
     }
 

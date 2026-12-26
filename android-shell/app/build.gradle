@@ -28,8 +28,9 @@ android {
         // 1.0.12：截屏可选收件人；位置感知；睡眠（Health Connect）。
         // 1.0.13: native daily-alarm retry, watchdog, permission state, and reboot restoration.
         // 1.0.14: periodic Realtime outbox catch-up + stalled heartbeat recovery for missed notifications.
-        versionCode 13
-        versionName "1.0.14"
+        // 1.0.15: bounded catch-up HTTP timeout + short WakeLock so doze wake-up actually delivers.
+        versionCode 14
+        versionName "1.0.15"
         buildConfigField "String", "SITE_URL", "\"${siteUrl}\""
     }
 
